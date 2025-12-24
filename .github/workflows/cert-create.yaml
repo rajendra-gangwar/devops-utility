@@ -1,0 +1,61 @@
+name: Create Certificate
+
+on:
+  workflow_dispatch:
+    inputs:
+      san:
+        description: 'Comma-separated list of domains (e.g., example.com,www.example.com)'
+        required: true
+        type: string
+      vault_url:
+        description: 'Key Vault URL (e.g., https://my-vault.vault.azure.net/)'
+        required: true
+        type: string
+      subscription:
+        description: 'Azure Subscription ID for the Key Vault'
+        required: true
+        type: string
+      cert_name:
+        description: 'Certificate name in Key Vault'
+        required: true
+        type: string
+
+permissions:
+  id-token: write    # Required for OIDC (both AWS and Azure)
+  contents: read
+
+jobs:
+  create:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Azure Login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ inputs.subscription }}
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+          sudo apt-get update
+          sudo apt-get install -y certbot python3-certbot-dns-route53 python3-certbot-dns-azure
+
+      - name: Create certificate
+        env:
+          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+        run: |
+          python main.py --task create \
+            --san "${{ inputs.san }}" \
+            --vault-url "${{ inputs.vault_url }}" \
+            --subscription "${{ inputs.subscription }}" \
+            --cert-name "${{ inputs.cert_name }}" \
+            --verbose
