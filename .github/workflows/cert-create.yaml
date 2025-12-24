@@ -37,7 +37,8 @@ jobs:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ inputs.subscription }}
-
+          environment: deploy
+          
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
