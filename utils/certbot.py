@@ -101,6 +101,7 @@ def _assume_role_with_web_identity(
         CertbotError: If role assumption fails
     """
     import boto3
+    from botocore import UNSIGNED
     from botocore.config import Config as BotoConfig
 
     logger = get_logger()
@@ -111,7 +112,7 @@ def _assume_role_with_web_identity(
         sts_client = boto3.client(
             "sts",
             region_name=region,
-            config=BotoConfig(signature_version=boto3.UNSIGNED),
+            config=BotoConfig(signature_version=UNSIGNED),
         )
 
         # Assume role with web identity
