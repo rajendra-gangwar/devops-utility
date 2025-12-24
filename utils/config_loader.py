@@ -35,11 +35,17 @@ class AWSAccountConfig:
 
 
 @dataclass
+class AzureZoneConfig:
+    """Azure DNS zone configuration."""
+    zone: str
+    resource_group: str
+
+
+@dataclass
 class AzureSubscriptionConfig:
     """Azure subscription configuration for DNS."""
     subscription_id: str
-    hosted_zones: List[str]
-    resource_group: str
+    zones: List[AzureZoneConfig] = field(default_factory=list)
 
 
 @dataclass
@@ -84,14 +90,15 @@ class DNSProvidersConfig:
 
         # Search Azure subscriptions
         for sub_id, sub in self.azure_subscriptions.items():
-            for zone in sub.hosted_zones:
+            for zone_config in sub.zones:
+                zone = zone_config.zone
                 if domain == zone or domain.endswith(f".{zone}"):
                     if len(zone) > best_length:
                         best_match = {
                             "provider": "azure",
                             "subscription_id": sub_id,
                             "zone": zone,
-                            "resource_group": sub.resource_group,
+                            "resource_group": zone_config.resource_group,
                         }
                         best_length = len(zone)
 
@@ -183,10 +190,24 @@ def _parse_dns_providers(data: Dict[str, Any]) -> DNSProvidersConfig:
     # Parse Azure subscriptions
     azure_data = data.get("azure", {}).get("subscriptions", {})
     for sub_id, sub_data in azure_data.items():
+        zones_data = sub_data.get("zones", [])
+        zones = []
+        for zone_entry in zones_data:
+            if isinstance(zone_entry, dict):
+                # New format: {zone: "example.com", resource_group: "rg-name"}
+                zones.append(AzureZoneConfig(
+                    zone=zone_entry.get("zone", ""),
+                    resource_group=zone_entry.get("resource_group", ""),
+                ))
+            else:
+                raise ConfigurationError(
+                    f"Invalid zone format in Azure subscription {sub_id}. "
+                    "Each zone must have 'zone' and 'resource_group' fields."
+                )
+
         config.azure_subscriptions[sub_id] = AzureSubscriptionConfig(
             subscription_id=sub_id,
-            hosted_zones=sub_data.get("hosted_zones", []),
-            resource_group=sub_data.get("resource_group", ""),
+            zones=zones,
         )
 
     return config

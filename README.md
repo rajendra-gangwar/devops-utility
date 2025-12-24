@@ -220,9 +220,11 @@ dns_providers:
   azure:
     subscriptions:
       "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee":
-        hosted_zones:
-          - "contoso.com"
-        resource_group: "dns-resource-group"
+        zones:
+          - zone: "contoso.com"
+            resource_group: "dns-rg-contoso"
+          - zone: "fabrikam.com"
+            resource_group: "dns-rg-fabrikam"
 
 # Azure Key Vaults to scan (all certificates discovered automatically)
 # DNS provider is auto-detected based on certificate domains
@@ -261,8 +263,14 @@ vaults:
 
 | Field | Required | Description |
 |-------|----------|-------------|
-| `hosted_zones` | Yes | List of DNS zones in this subscription |
-| `resource_group` | Yes | Resource group containing the DNS zones |
+| `zones` | Yes | List of zone configurations (see below) |
+
+Each zone entry:
+
+| Field | Required | Description |
+|-------|----------|-------------|
+| `zone` | Yes | DNS zone name (e.g., "example.com") |
+| `resource_group` | Yes | Resource group containing this DNS zone |
 
 #### vaults
 
