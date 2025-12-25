@@ -53,6 +53,7 @@ jobs:
         env:
           AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
           AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          PFX_PASSWORD: ${{ secrets.PFX_PASSWORD }}
         run: |
           python main.py --task create \
             --san "${{ inputs.san }}" \
