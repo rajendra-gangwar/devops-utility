@@ -274,34 +274,34 @@ def _setup_azure_credentials(
         raise CertbotError("Azure DNS resource group not configured")
 
     # Determine authentication method
-    # Priority: Workload Identity (OIDC) > Service Principal with Secret
-    use_workload_identity = False
+    # Priority: Azure CLI (from azure/login OIDC) > Service Principal with Secret
+    use_cli_credentials = False
 
-    # Check for Workload Identity (GitHub Actions OIDC or Azure Workload Identity)
+    # Check for Azure CLI session (from azure/login action with OIDC)
     # In GitHub Actions with azure/login using OIDC, AZURE_CLIENT_SECRET is not set
     has_client_id = os.environ.get("AZURE_CLIENT_ID")
     has_client_secret = os.environ.get("AZURE_CLIENT_SECRET")
 
     if has_client_id and not has_client_secret:
-        # OIDC/Workload Identity - no secret available
-        use_workload_identity = True
-        logger.info("Using Azure Workload Identity (OIDC) for DNS authentication")
+        # OIDC via azure/login - use Azure CLI credentials
+        use_cli_credentials = True
+        logger.info("Using Azure CLI credentials (OIDC) for DNS authentication")
     elif has_client_id and has_client_secret:
         # Service Principal with secret (legacy)
         logger.info("Using Azure Service Principal for DNS authentication")
     else:
         raise CertbotError(
             "Azure credentials not configured.\n"
-            "For OIDC: Set AZURE_CLIENT_ID (AZURE_TENANT_ID optional)\n"
+            "For OIDC: Use azure/login action with OIDC federation\n"
             "For Service Principal: Set AZURE_CLIENT_ID, AZURE_CLIENT_SECRET, AZURE_TENANT_ID"
         )
 
     # Build credentials file content
-    if use_workload_identity:
-        # Workload Identity configuration (no secrets needed)
+    if use_cli_credentials:
+        # Azure CLI credentials (uses session from azure/login action)
         credentials_content = f"""\
-# Azure DNS credentials for Certbot (Workload Identity)
-dns_azure_use_workload_identity_credentials = true
+# Azure DNS credentials for Certbot (Azure CLI)
+dns_azure_use_cli_credentials = true
 dns_azure_environment = AzurePublicCloud
 
 # DNS zone configuration
