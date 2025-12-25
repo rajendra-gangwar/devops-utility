@@ -415,6 +415,7 @@ def run_certbot_renewal(
             azure_env, azure_creds_file = _setup_azure_credentials(dns_zone_info)
             env_vars.update(azure_env)
             cmd.extend([
+                "--authenticator", "dns-azure",
                 "--dns-azure-config", azure_creds_file,
             ])
         else:
