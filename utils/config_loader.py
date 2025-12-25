@@ -107,10 +107,17 @@ class DNSProvidersConfig:
 
 @dataclass
 class VaultConfig:
-    """Azure Key Vault configuration."""
+    """Azure Key Vault configuration.
+
+    Certificate selection behavior:
+    - ignore_certificates: Always takes precedence. These certificates are NEVER processed.
+    - include_certificates: If empty/not provided, all certificates are processed (minus ignored).
+                           If specified, ONLY these certificates are processed (minus ignored).
+    """
     name: str
     url: str
     ignore_certificates: List[str] = field(default_factory=list)
+    include_certificates: List[str] = field(default_factory=list)
 
 
 @dataclass
@@ -230,6 +237,7 @@ def _parse_vaults(data: List[Dict[str, Any]]) -> List[VaultConfig]:
             name=vault_data.get("name", ""),
             url=vault_data.get("url", ""),
             ignore_certificates=vault_data.get("ignore_certificates", []),
+            include_certificates=vault_data.get("include_certificates", []),
         )
 
         # Validate vault config

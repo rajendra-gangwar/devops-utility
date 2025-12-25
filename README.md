@@ -278,7 +278,33 @@ Each zone entry:
 |-------|----------|-------------|
 | `name` | Yes | Vault name (for logging) |
 | `url` | Yes | Full URL to the Key Vault |
-| `ignore_certificates` | No | List of certificate names to skip |
+| `include_certificates` | No | List of certificate names to process (whitelist mode) |
+| `ignore_certificates` | No | List of certificate names to always skip |
+
+**Certificate Selection Rules** (in order of precedence):
+1. `ignore_certificates` **always takes precedence** - these certificates are NEVER processed
+2. If `include_certificates` is empty or not specified - process ALL certificates (minus ignored)
+3. If `include_certificates` contains entries - ONLY process those certificates (minus ignored)
+
+**Example configurations:**
+
+```yaml
+vaults:
+  # Whitelist mode: only process specific certificates
+  - name: "prod-keyvault"
+    url: "https://prod-keyvault.vault.azure.net/"
+    include_certificates:
+      - "api-cert"
+      - "web-cert"
+    ignore_certificates:
+      - "legacy-cert"  # Still ignored even if added to include_certificates
+
+  # Default mode: process all certificates except ignored
+  - name: "staging-keyvault"
+    url: "https://staging-keyvault.vault.azure.net/"
+    ignore_certificates:
+      - "test-cert"
+```
 
 **Note**: DNS provider is auto-detected by matching certificate domains against the zones configured in `dns_providers`. This allows a single vault to contain certificates using different DNS providers.
 

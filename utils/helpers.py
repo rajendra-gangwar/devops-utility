@@ -7,7 +7,9 @@ and other common operations.
 
 import re
 from datetime import datetime, timezone, timedelta
-from typing import Optional, Union
+from typing import Optional, Union, List, Tuple, Any
+from dataclasses import dataclass
+from enum import Enum
 
 
 def is_expiring_soon(
@@ -186,3 +188,131 @@ def get_primary_domain(domains: list) -> Optional[str]:
 
     # Fall back to first domain (removing wildcard prefix)
     return domains[0].replace("*.", "")
+
+
+class SelectionReason(Enum):
+    """Reason why a certificate was selected or excluded."""
+    INCLUDED = "included"           # In include_list (or include_list empty)
+    IGNORED = "ignored"             # In ignore_list
+    NOT_IN_INCLUDE_LIST = "not_in_include_list"  # Not in non-empty include_list
+
+
+@dataclass
+class CertificateSelection:
+    """Result of certificate selection for a single certificate."""
+    name: str
+    selected: bool
+    reason: SelectionReason
+
+
+@dataclass
+class SelectionResult:
+    """Complete result of certificate selection for a vault."""
+    selected: List[Any]          # Certificates selected for processing
+    ignored: List[str]           # Certificate names that were ignored
+    excluded: List[str]          # Certificate names not in include_list
+    total_discovered: int        # Total certificates found in vault
+    selections: List[CertificateSelection]  # Detailed selection info for each cert
+
+
+def select_certificates(
+    all_certificates: List[Any],
+    include_list: Optional[List[str]] = None,
+    ignore_list: Optional[List[str]] = None,
+    name_extractor: Optional[callable] = None,
+) -> SelectionResult:
+    """
+    Select certificates based on include and ignore lists.
+
+    Selection rules (in order of precedence):
+    1. ignore_list ALWAYS takes precedence - certificates in this list are NEVER processed
+    2. If include_list is empty/None - process ALL certificates (minus ignored)
+    3. If include_list has entries - ONLY process certificates in this list (minus ignored)
+
+    Args:
+        all_certificates: List of all certificate objects from Key Vault
+        include_list: Optional list of certificate names to include.
+                     If empty/None, all certificates are candidates.
+        ignore_list: Optional list of certificate names to always exclude.
+        name_extractor: Optional function to extract name from certificate object.
+                       Defaults to using .name attribute.
+
+    Returns:
+        SelectionResult with selected certificates and detailed selection info
+
+    Example:
+        >>> certs = [cert1, cert2, cert3, cert4]  # names: a, b, c, d
+        >>> result = select_certificates(
+        ...     certs,
+        ...     include_list=["a", "b", "c"],
+        ...     ignore_list=["b"],
+        ... )
+        >>> [c.name for c in result.selected]  # ["a", "c"]
+        >>> result.ignored  # ["b"]
+        >>> result.excluded  # ["d"]
+    """
+    include_list = include_list or []
+    ignore_list = ignore_list or []
+
+    # Default name extractor uses .name attribute
+    if name_extractor is None:
+        name_extractor = lambda cert: cert.name
+
+    # Convert to sets for O(1) lookup
+    include_set = set(include_list)
+    ignore_set = set(ignore_list)
+
+    # Determine if we're in "include mode" (explicit whitelist)
+    include_mode = len(include_set) > 0
+
+    selected = []
+    ignored = []
+    excluded = []
+    selections = []
+
+    for cert in all_certificates:
+        cert_name = name_extractor(cert)
+
+        # Rule 1: ignore_list always takes precedence
+        if cert_name in ignore_set:
+            ignored.append(cert_name)
+            selections.append(CertificateSelection(
+                name=cert_name,
+                selected=False,
+                reason=SelectionReason.IGNORED,
+            ))
+            continue
+
+        # Rule 2 & 3: Check include_list
+        if include_mode:
+            # Include mode: only process if in include_list
+            if cert_name in include_set:
+                selected.append(cert)
+                selections.append(CertificateSelection(
+                    name=cert_name,
+                    selected=True,
+                    reason=SelectionReason.INCLUDED,
+                ))
+            else:
+                excluded.append(cert_name)
+                selections.append(CertificateSelection(
+                    name=cert_name,
+                    selected=False,
+                    reason=SelectionReason.NOT_IN_INCLUDE_LIST,
+                ))
+        else:
+            # No include_list: process all (not ignored)
+            selected.append(cert)
+            selections.append(CertificateSelection(
+                name=cert_name,
+                selected=True,
+                reason=SelectionReason.INCLUDED,
+            ))
+
+    return SelectionResult(
+        selected=selected,
+        ignored=ignored,
+        excluded=excluded,
+        total_discovered=len(all_certificates),
+        selections=selections,
+    )

@@ -44,6 +44,8 @@ from utils.helpers import (
     is_expiring_soon,
     is_letsencrypt_issuer,
     format_days_remaining,
+    select_certificates,
+    SelectionReason,
 )
 
 
@@ -245,15 +247,8 @@ def process_certificate(
     cert_name = cert_info.name
     vault_name = vault_config.name
 
-    # Check if certificate is in ignore list
-    if cert_name in vault_config.ignore_certificates:
-        logger.info(f"  [{cert_name}] Skipping - in ignore list")
-        return RenewalResult(
-            vault_name=vault_name,
-            certificate_name=cert_name,
-            status=RenewalStatus.IGNORED,
-            message="Certificate in ignore list",
-        )
+    # Note: ignore_certificates and include_certificates filtering is handled
+    # by select_certificates() in process_vault() before this function is called.
 
     # Check if issuer is Let's Encrypt
     if not is_letsencrypt_issuer(cert_info.issuer):
@@ -360,6 +355,60 @@ def process_certificate(
         )
 
 
+def _log_certificate_selection(
+    vault_name: str,
+    selection_result,
+    include_list: List[str],
+    ignore_list: List[str],
+) -> None:
+    """
+    Log detailed certificate selection information.
+
+    Args:
+        vault_name: Name of the vault being processed
+        selection_result: Result from select_certificates()
+        include_list: Configured include_certificates list
+        ignore_list: Configured ignore_certificates list
+    """
+    logger = get_logger()
+
+    # Log discovery summary
+    logger.info(f"  Found {selection_result.total_discovered} certificate(s)")
+
+    # Log selection mode
+    if include_list:
+        logger.info(f"  Selection mode: include_certificates ({len(include_list)} configured)")
+    else:
+        logger.info("  Selection mode: all certificates (no include_certificates filter)")
+
+    # Log selection results summary
+    selected_count = len(selection_result.selected)
+    ignored_count = len(selection_result.ignored)
+    excluded_count = len(selection_result.excluded)
+
+    logger.info(
+        f"  Selection result: {selected_count} selected, "
+        f"{ignored_count} ignored, {excluded_count} excluded"
+    )
+
+    # Log detailed per-certificate info at debug level
+    for sel in selection_result.selections:
+        if sel.reason == SelectionReason.IGNORED:
+            logger.debug(f"    [{sel.name}] IGNORED - in ignore_certificates list")
+        elif sel.reason == SelectionReason.NOT_IN_INCLUDE_LIST:
+            logger.debug(f"    [{sel.name}] EXCLUDED - not in include_certificates list")
+        elif sel.selected:
+            logger.debug(f"    [{sel.name}] SELECTED - will be processed")
+
+    # Log ignored certificates at info level if any
+    if selection_result.ignored:
+        logger.info(f"  Ignored certificates: {', '.join(selection_result.ignored)}")
+
+    # Log excluded certificates at debug level if any
+    if selection_result.excluded:
+        logger.debug(f"  Excluded certificates (not in include_list): {', '.join(selection_result.excluded)}")
+
+
 def process_vault(
     vault_config: VaultConfig,
     config: Config,
@@ -367,10 +416,15 @@ def process_vault(
     pfx_password: Optional[str] = None,
 ) -> List[RenewalResult]:
     """
-    Process all certificates in a vault.
+    Process certificates in a vault based on include/ignore configuration.
+
+    Certificate selection rules (in order of precedence):
+    1. ignore_certificates: ALWAYS takes precedence - these are NEVER processed
+    2. include_certificates empty: Process ALL certificates (minus ignored)
+    3. include_certificates specified: ONLY process these (minus ignored)
 
     Args:
-        vault_config: Vault configuration
+        vault_config: Vault configuration with include/ignore lists
         config: Global configuration
         dry_run: If True, don't make actual changes
         pfx_password: Password for PFX certificate
@@ -388,12 +442,35 @@ def process_vault(
         # Connect to Key Vault
         kv_client = KeyVaultClient(vault_config.url)
 
-        # List all certificates
-        certificates = kv_client.list_certificates()
-        logger.info(f"  Found {len(certificates)} certificate(s)")
+        # List all certificates from vault
+        all_certificates = kv_client.list_certificates()
 
-        # Process each certificate
-        for cert_info in certificates:
+        # Apply certificate selection logic
+        selection = select_certificates(
+            all_certificates=all_certificates,
+            include_list=vault_config.include_certificates,
+            ignore_list=vault_config.ignore_certificates,
+        )
+
+        # Log selection details
+        _log_certificate_selection(
+            vault_name=vault_config.name,
+            selection_result=selection,
+            include_list=vault_config.include_certificates,
+            ignore_list=vault_config.ignore_certificates,
+        )
+
+        # Add IGNORED results for certificates in ignore list
+        for ignored_name in selection.ignored:
+            results.append(RenewalResult(
+                vault_name=vault_config.name,
+                certificate_name=ignored_name,
+                status=RenewalStatus.IGNORED,
+                message="Certificate in ignore_certificates list",
+            ))
+
+        # Process only selected certificates
+        for cert_info in selection.selected:
             result = process_certificate(
                 kv_client=kv_client,
                 cert_info=cert_info,

@@ -13,7 +13,15 @@ from .logger import setup_logger, get_logger
 from .config_loader import load_config, Config, VaultConfig
 from .keyvault import KeyVaultClient, CertificateInfo
 from .certbot import run_certbot_renewal, convert_to_pfx
-from .helpers import is_expiring_soon, is_letsencrypt_issuer, format_days_remaining
+from .helpers import (
+    is_expiring_soon,
+    is_letsencrypt_issuer,
+    format_days_remaining,
+    select_certificates,
+    SelectionResult,
+    SelectionReason,
+    CertificateSelection,
+)
 
 __all__ = [
     # Logger
@@ -33,4 +41,8 @@ __all__ = [
     "is_expiring_soon",
     "is_letsencrypt_issuer",
     "format_days_remaining",
+    "select_certificates",
+    "SelectionResult",
+    "SelectionReason",
+    "CertificateSelection",
 ]
