@@ -20,5 +20,9 @@ certbot>=2.8.0
 certbot-dns-route53>=2.8.0
 certbot-dns-azure>=2.0.0
 
+# Pin azure-mgmt-dns to 8.2.0 due to breaking changes in 9.0.0
+# See: https://github.com/certbot/certbot/issues/10367
+azure-mgmt-dns==8.2.0
+
 # Configuration file parsing
 PyYAML>=6.0.1
