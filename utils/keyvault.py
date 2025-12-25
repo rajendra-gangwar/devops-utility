@@ -284,6 +284,8 @@ class KeyVaultClient:
             KeyVaultError: If import fails
         """
         try:
+            # Don't specify policy - Azure will use existing certificate's policy
+            # for updates, or infer from content for new certificates
             certificate = self.client.import_certificate(
                 certificate_name=cert_name,
                 certificate_bytes=pfx_data,
