@@ -356,6 +356,7 @@ python main.py --task create \
 | `--config` | Path to config file (default: config.yaml) |
 | `--dry-run` | Test mode, no actual changes |
 | `--threshold` | Override expiration threshold (days) |
+| `--pfx-password` | Password for PFX (falls back to PFX_PASSWORD env var) |
 | `--verbose, -v` | Enable debug logging |
 | `--no-color` | Disable colored output |
 
@@ -418,6 +419,7 @@ jobs:
         env:
           AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
           AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          PFX_PASSWORD: ${{ secrets.PFX_PASSWORD }}  # Optional: encrypt PFX with password
         run: python main.py --auto --verbose
 ```
 
@@ -477,6 +479,7 @@ jobs:
         env:
           AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
           AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          PFX_PASSWORD: ${{ secrets.PFX_PASSWORD }}  # Optional: encrypt PFX with password
         run: |
           python main.py --task create \
             --san "${{ inputs.san }}" \
@@ -518,6 +521,48 @@ jobs:
 └─────────────────────────────────────────────────────────────┘
 ```
 
+## Environment Variables
+
+| Variable | Required | Description |
+|----------|----------|-------------|
+| `AZURE_CLIENT_ID` | Yes | Azure AD application (client) ID |
+| `AZURE_TENANT_ID` | Yes | Azure AD tenant ID |
+| `AZURE_SUBSCRIPTION_ID` | For renewal | Default Azure subscription ID |
+| `PFX_PASSWORD` | No | Password for PFX certificate encryption (see below) |
+
+### PFX Password Support
+
+By default, certificates are converted to PFX format without a password. To encrypt the PFX file with a password, use one of the following methods (in order of priority):
+
+1. **Command-line argument** `--pfx-password` (highest priority)
+2. **Environment variable** `PFX_PASSWORD`
+3. **Empty password** (default if neither is set)
+
+The same password is used for both PFX creation and Key Vault import.
+
+**Local usage (command-line):**
+```bash
+python main.py --auto --pfx-password "your-secure-password"
+```
+
+**Local usage (environment variable):**
+```bash
+export PFX_PASSWORD="your-secure-password"
+python main.py --auto
+```
+
+**GitHub Actions:**
+1. Add `PFX_PASSWORD` as a repository secret
+2. Pass it to the workflow step:
+```yaml
+- name: Run certificate renewal
+  env:
+    AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+    AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+    PFX_PASSWORD: ${{ secrets.PFX_PASSWORD }}
+  run: python main.py --auto --verbose
+```
+
 ## Security Best Practices
 
 - **Never commit credentials** to version control
@@ -529,6 +574,7 @@ jobs:
 - Set file permissions: `chmod 600` for credential files
 - Rotate secrets regularly (every 90 days recommended)
 - **No static AWS credentials** - use OIDC or role assumption
+- **Use PFX_PASSWORD** to encrypt certificate private keys in transit
 
 ## Troubleshooting
 

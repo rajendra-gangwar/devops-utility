@@ -25,6 +25,7 @@ Usage:
 """
 
 import argparse
+import os
 import sys
 from typing import List, Dict, Optional
 from dataclasses import dataclass
@@ -52,6 +53,26 @@ class RenewalStatus(Enum):
     SKIPPED = "skipped"
     FAILED = "failed"
     IGNORED = "ignored"
+
+
+def get_pfx_password(args_password: Optional[str] = None) -> Optional[str]:
+    """
+    Get PFX password from command-line argument, environment variable, or default to None.
+
+    Priority:
+    1. Command-line argument (--pfx-password)
+    2. Environment variable (PFX_PASSWORD)
+    3. None (empty password)
+
+    Args:
+        args_password: Password from command-line argument
+
+    Returns:
+        Password string or None for empty password
+    """
+    if args_password is not None:
+        return args_password
+    return os.environ.get("PFX_PASSWORD")
 
 
 @dataclass
@@ -168,6 +189,12 @@ Examples:
         default=None,
         help="Override AWS region (default: eu-west-1 or AWS_DEFAULT_REGION env var)",
     )
+    parser.add_argument(
+        "--pfx-password",
+        type=str,
+        default=None,
+        help="Password for PFX certificate (falls back to PFX_PASSWORD env var, then empty)",
+    )
 
     args = parser.parse_args()
 
@@ -198,6 +225,7 @@ def process_certificate(
     vault_config: VaultConfig,
     config: Config,
     dry_run: bool = False,
+    pfx_password: Optional[str] = None,
 ) -> RenewalResult:
     """
     Process a single certificate for potential renewal.
@@ -208,6 +236,7 @@ def process_certificate(
         vault_config: Vault configuration
         config: Global configuration
         dry_run: If True, don't make actual changes
+        pfx_password: Password for PFX certificate
 
     Returns:
         RenewalResult with status and details
@@ -299,6 +328,7 @@ def process_certificate(
             cert_path=cert_paths["cert"],
             key_path=cert_paths["privkey"],
             chain_path=cert_paths["chain"],
+            password=pfx_password,
         )
 
         # Upload to Key Vault
@@ -307,6 +337,7 @@ def process_certificate(
             client=kv_client,
             cert_name=cert_name,
             pfx_data=pfx_data,
+            password=pfx_password,
         )
 
         logger.info(f"  [{cert_name}] Successfully renewed and uploaded")
@@ -333,6 +364,7 @@ def process_vault(
     vault_config: VaultConfig,
     config: Config,
     dry_run: bool = False,
+    pfx_password: Optional[str] = None,
 ) -> List[RenewalResult]:
     """
     Process all certificates in a vault.
@@ -341,6 +373,7 @@ def process_vault(
         vault_config: Vault configuration
         config: Global configuration
         dry_run: If True, don't make actual changes
+        pfx_password: Password for PFX certificate
 
     Returns:
         List of RenewalResult for each certificate
@@ -367,6 +400,7 @@ def process_vault(
                 vault_config=vault_config,
                 config=config,
                 dry_run=dry_run,
+                pfx_password=pfx_password,
             )
             results.append(result)
 
@@ -392,6 +426,7 @@ def process_single_certificate(
     certificate_name: str,
     config: Config,
     dry_run: bool = False,
+    pfx_password: Optional[str] = None,
 ) -> RenewalResult:
     """
     Process a single certificate in manual mode.
@@ -401,6 +436,7 @@ def process_single_certificate(
         certificate_name: Name of the certificate
         config: Global configuration
         dry_run: If True, don't make actual changes
+        pfx_password: Password for PFX certificate
 
     Returns:
         RenewalResult with status and details
@@ -445,6 +481,7 @@ def process_single_certificate(
             vault_config=vault_config,
             config=config,
             dry_run=dry_run,
+            pfx_password=pfx_password,
         )
 
     except Exception as e:
@@ -464,6 +501,7 @@ def create_certificate(
     subscription_id: str,
     config: Config,
     dry_run: bool = False,
+    pfx_password: Optional[str] = None,
 ) -> RenewalResult:
     """
     Create a new certificate and upload to Key Vault.
@@ -475,6 +513,7 @@ def create_certificate(
         subscription_id: Azure subscription ID for the Key Vault
         config: Global configuration
         dry_run: If True, don't make actual changes
+        pfx_password: Password for PFX certificate
 
     Returns:
         RenewalResult with status and details
@@ -526,6 +565,7 @@ def create_certificate(
             cert_path=cert_paths["cert"],
             key_path=cert_paths["privkey"],
             chain_path=cert_paths["chain"],
+            password=pfx_password,
         )
 
         # Upload to Key Vault
@@ -535,6 +575,7 @@ def create_certificate(
             client=kv_client,
             cert_name=cert_name,
             pfx_data=pfx_data,
+            password=pfx_password,
         )
 
         logger.info(f"  Successfully created and uploaded certificate: {cert_name}")
@@ -647,6 +688,11 @@ def main() -> int:
         if args.dry_run:
             config.settings.dry_run = True
 
+        # Get PFX password (command-line > env var > empty)
+        pfx_password = get_pfx_password(args.pfx_password)
+        if pfx_password:
+            logger.info("PFX password configured")
+
         # Process certificates
         results: List[RenewalResult] = []
 
@@ -660,6 +706,7 @@ def main() -> int:
                 subscription_id=args.subscription,
                 config=config,
                 dry_run=args.dry_run,
+                pfx_password=pfx_password,
             )
             results.append(result)
         elif args.auto:
@@ -671,6 +718,7 @@ def main() -> int:
                     vault_config=vault_config,
                     config=config,
                     dry_run=args.dry_run,
+                    pfx_password=pfx_password,
                 )
                 results.extend(vault_results)
         else:
@@ -680,6 +728,7 @@ def main() -> int:
                 certificate_name=args.certificate_name,
                 config=config,
                 dry_run=args.dry_run,
+                pfx_password=pfx_password,
             )
             results.append(result)
 
