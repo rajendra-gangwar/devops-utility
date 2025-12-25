@@ -532,8 +532,11 @@ def convert_to_pfx(
 
     try:
         # Build OpenSSL command
+        # Note: -legacy flag is required for OpenSSL 3.x compatibility with Azure Key Vault
+        # OpenSSL 3.x uses newer encryption algorithms by default that Azure doesn't support
         cmd = [
             openssl_path, "pkcs12", "-export",
+            "-legacy",
             "-inkey", key_path,
             "-in", cert_path,
             "-certfile", chain_path,
