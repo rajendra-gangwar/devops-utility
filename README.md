@@ -48,8 +48,8 @@ letsencrypt/
 │   ├── certbot.py           # Certbot renewal wrapper
 │   ├── config_loader.py     # YAML config loading and validation
 │   ├── logger.py            # Centralized structured logging
-│   └── helpers.py           # Common utility functions
-└── tests/                   # Unit tests
+    └── helpers.py           # Common utility functions
+
 ```
 
 ## Prerequisites

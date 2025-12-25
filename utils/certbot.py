@@ -415,8 +415,7 @@ def run_certbot_renewal(
             azure_env, azure_creds_file = _setup_azure_credentials(dns_zone_info)
             env_vars.update(azure_env)
             cmd.extend([
-                "--dns-azure",
-                "--dns-azure-credentials", azure_creds_file,
+                "--dns-azure-config", azure_creds_file,
             ])
         else:
             raise CertbotError(f"Unknown DNS provider: {dns_provider}")
