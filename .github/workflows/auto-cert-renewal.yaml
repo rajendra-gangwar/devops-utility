@@ -1,4 +1,4 @@
-name: Certificate Renewal
+name: Lets Encrypt Certificate Auto Renewal
 
 on:
   # schedule:
