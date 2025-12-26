@@ -25,10 +25,12 @@ Usage:
 """
 
 import argparse
+import json
 import os
 import sys
-from typing import List, Dict, Optional
-from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import List, Dict, Optional, Any
+from dataclasses import dataclass, field, asdict
 from enum import Enum
 
 from utils.logger import setup_logger, get_logger
@@ -85,6 +87,160 @@ class RenewalResult:
     status: RenewalStatus
     message: str
     domains: Optional[List[str]] = None
+
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        return {
+            "vault_name": self.vault_name,
+            "certificate_name": self.certificate_name,
+            "status": self.status.value.upper(),
+            "message": self.message,
+            "domains": self.domains,
+        }
+
+
+@dataclass
+class VaultSummary:
+    """Summary of processing results for a single vault."""
+    name: str
+    url: str
+    certificates_discovered: int = 0
+    certificates_selected: int = 0
+    certificates_ignored: int = 0
+    certificates_excluded: int = 0
+    renewed: int = 0
+    skipped: int = 0
+    failed: int = 0
+    error: Optional[str] = None  # Vault-level error (e.g., access denied)
+    results: List[RenewalResult] = field(default_factory=list)
+
+    @property
+    def has_failures(self) -> bool:
+        """Check if vault had any failures."""
+        return self.failed > 0 or self.error is not None
+
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        return {
+            "name": self.name,
+            "url": self.url,
+            "certificates_discovered": self.certificates_discovered,
+            "certificates_selected": self.certificates_selected,
+            "certificates_ignored": self.certificates_ignored,
+            "certificates_excluded": self.certificates_excluded,
+            "renewed": self.renewed,
+            "skipped": self.skipped,
+            "failed": self.failed,
+            "error": self.error,
+            "results": [r.to_dict() for r in self.results],
+        }
+
+
+@dataclass
+class ExecutionSummary:
+    """Complete execution summary for the entire run."""
+    task: str  # "renew", "create", or "single"
+    started_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    completed_at: Optional[str] = None
+    dry_run: bool = False
+    success: bool = True
+    exit_code: int = 0
+
+    # Global counts
+    total_vaults: int = 0
+    total_certificates_evaluated: int = 0
+    total_renewed: int = 0
+    total_skipped: int = 0
+    total_ignored: int = 0
+    total_failed: int = 0
+
+    # Vault details
+    vaults: List[VaultSummary] = field(default_factory=list)
+
+    # Errors that occurred outside vault processing
+    global_errors: List[str] = field(default_factory=list)
+
+    def add_vault_summary(self, vault_summary: VaultSummary) -> None:
+        """Add a vault summary and update global counts."""
+        self.vaults.append(vault_summary)
+        self.total_vaults += 1
+        self.total_certificates_evaluated += len(vault_summary.results)
+        self.total_renewed += vault_summary.renewed
+        self.total_skipped += vault_summary.skipped
+        self.total_ignored += vault_summary.certificates_ignored
+        self.total_failed += vault_summary.failed
+
+        # Mark as failed if vault had failures
+        if vault_summary.has_failures:
+            self.success = False
+            self.exit_code = 1
+
+    def add_result(self, result: RenewalResult, vault_name: str = "default") -> None:
+        """Add a single result (for create/single certificate mode)."""
+        # Find or create vault summary
+        vault_summary = None
+        for vs in self.vaults:
+            if vs.name == vault_name:
+                vault_summary = vs
+                break
+
+        if vault_summary is None:
+            vault_summary = VaultSummary(name=vault_name, url="")
+            self.vaults.append(vault_summary)
+            self.total_vaults += 1
+
+        vault_summary.results.append(result)
+        self.total_certificates_evaluated += 1
+
+        if result.status == RenewalStatus.RENEWED:
+            vault_summary.renewed += 1
+            self.total_renewed += 1
+        elif result.status == RenewalStatus.SKIPPED:
+            vault_summary.skipped += 1
+            self.total_skipped += 1
+        elif result.status == RenewalStatus.IGNORED:
+            vault_summary.certificates_ignored += 1
+            self.total_ignored += 1
+        elif result.status == RenewalStatus.FAILED:
+            vault_summary.failed += 1
+            self.total_failed += 1
+            self.success = False
+            self.exit_code = 1
+
+    def add_global_error(self, error: str) -> None:
+        """Add a global error (outside vault processing)."""
+        self.global_errors.append(error)
+        self.success = False
+        self.exit_code = 1
+
+    def finalize(self) -> None:
+        """Mark execution as complete."""
+        self.completed_at = datetime.now(timezone.utc).isoformat()
+
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        return {
+            "task": self.task,
+            "started_at": self.started_at,
+            "completed_at": self.completed_at,
+            "dry_run": self.dry_run,
+            "success": self.success,
+            "exit_code": self.exit_code,
+            "summary": {
+                "total_vaults": self.total_vaults,
+                "total_certificates_evaluated": self.total_certificates_evaluated,
+                "total_renewed": self.total_renewed,
+                "total_skipped": self.total_skipped,
+                "total_ignored": self.total_ignored,
+                "total_failed": self.total_failed,
+            },
+            "vaults": [v.to_dict() for v in self.vaults],
+            "global_errors": self.global_errors,
+        }
+
+    def to_json(self, indent: int = 2) -> str:
+        """Convert to JSON string."""
+        return json.dumps(self.to_dict(), indent=indent)
 
 
 def parse_arguments() -> argparse.Namespace:
@@ -196,6 +352,11 @@ Examples:
         type=str,
         default=None,
         help="Password for PFX certificate (falls back to PFX_PASSWORD env var, then empty)",
+    )
+    parser.add_argument(
+        "--json-summary",
+        action="store_true",
+        help="Output machine-readable JSON summary at the end of execution",
     )
 
     args = parser.parse_args()
@@ -414,7 +575,7 @@ def process_vault(
     config: Config,
     dry_run: bool = False,
     pfx_password: Optional[str] = None,
-) -> List[RenewalResult]:
+) -> VaultSummary:
     """
     Process certificates in a vault based on include/ignore configuration.
 
@@ -430,10 +591,15 @@ def process_vault(
         pfx_password: Password for PFX certificate
 
     Returns:
-        List of RenewalResult for each certificate
+        VaultSummary with all processing results and statistics
     """
     logger = get_logger()
-    results = []
+
+    # Initialize vault summary
+    vault_summary = VaultSummary(
+        name=vault_config.name,
+        url=vault_config.url,
+    )
 
     logger.info(f"\nProcessing vault: {vault_config.name}")
     logger.info(f"  URL: {vault_config.url}")
@@ -452,6 +618,12 @@ def process_vault(
             ignore_list=vault_config.ignore_certificates,
         )
 
+        # Update vault summary with selection stats
+        vault_summary.certificates_discovered = selection.total_discovered
+        vault_summary.certificates_selected = len(selection.selected)
+        vault_summary.certificates_ignored = len(selection.ignored)
+        vault_summary.certificates_excluded = len(selection.excluded)
+
         # Log selection details
         _log_certificate_selection(
             vault_name=vault_config.name,
@@ -462,7 +634,7 @@ def process_vault(
 
         # Add IGNORED results for certificates in ignore list
         for ignored_name in selection.ignored:
-            results.append(RenewalResult(
+            vault_summary.results.append(RenewalResult(
                 vault_name=vault_config.name,
                 certificate_name=ignored_name,
                 status=RenewalStatus.IGNORED,
@@ -479,7 +651,15 @@ def process_vault(
                 dry_run=dry_run,
                 pfx_password=pfx_password,
             )
-            results.append(result)
+            vault_summary.results.append(result)
+
+            # Update counts
+            if result.status == RenewalStatus.RENEWED:
+                vault_summary.renewed += 1
+            elif result.status == RenewalStatus.SKIPPED:
+                vault_summary.skipped += 1
+            elif result.status == RenewalStatus.FAILED:
+                vault_summary.failed += 1
 
             # Stop on error if not continuing on error
             if result.status == RenewalStatus.FAILED and not config.settings.continue_on_error:
@@ -487,15 +667,18 @@ def process_vault(
                 break
 
     except Exception as e:
-        logger.error(f"  Failed to process vault: {e}")
-        results.append(RenewalResult(
+        error_msg = str(e)
+        logger.error(f"  Failed to process vault: {error_msg}")
+        vault_summary.error = error_msg
+        vault_summary.failed += 1
+        vault_summary.results.append(RenewalResult(
             vault_name=vault_config.name,
             certificate_name="*",
             status=RenewalStatus.FAILED,
-            message=f"Vault processing failed: {e}",
+            message=f"Vault access failed: {error_msg}",
         ))
 
-    return results
+    return vault_summary
 
 
 def process_single_certificate(
@@ -675,59 +858,153 @@ def create_certificate(
         )
 
 
-def print_summary(results: List[RenewalResult]) -> Dict[str, int]:
+def print_execution_summary(
+    summary: ExecutionSummary,
+    output_json: bool = False,
+) -> None:
     """
-    Print a summary of renewal results.
+    Print a comprehensive execution summary.
+
+    This produces a visually separated summary block at the end of execution
+    containing per-vault details and global statistics.
 
     Args:
-        results: List of renewal results
-
-    Returns:
-        Dictionary with counts by status
+        summary: ExecutionSummary with all results
+        output_json: If True, also output machine-readable JSON
     """
     logger = get_logger()
 
-    # Count by status
-    counts = {
-        "renewed": 0,
-        "skipped": 0,
-        "failed": 0,
-        "ignored": 0,
-    }
+    # Visual separator for easy log parsing
+    separator = "=" * 70
 
-    for result in results:
-        counts[result.status.value] += 1
+    logger.info("")
+    logger.info(separator)
+    logger.info("EXECUTION SUMMARY")
+    logger.info(separator)
+    logger.info("")
 
-    # Print summary
-    logger.info("\n" + "=" * 60)
-    logger.info("RENEWAL SUMMARY")
-    logger.info("=" * 60)
-    logger.info(f"  Renewed:  {counts['renewed']}")
-    logger.info(f"  Skipped:  {counts['skipped']}")
-    logger.info(f"  Ignored:  {counts['ignored']}")
-    logger.info(f"  Failed:   {counts['failed']}")
-    logger.info(f"  Total:    {len(results)}")
+    # Overall status
+    status_str = "SUCCESS" if summary.success else "FAILED"
+    if summary.dry_run:
+        status_str += " (DRY RUN)"
 
-    # Print details for renewed certificates
-    renewed = [r for r in results if r.status == RenewalStatus.RENEWED]
-    if renewed:
-        logger.info("\nRenewed certificates:")
-        for r in renewed:
-            logger.info(f"  - {r.vault_name}/{r.certificate_name}")
+    logger.info(f"Status: {status_str}")
+    logger.info(f"Task: {summary.task}")
+    logger.info(f"Started: {summary.started_at}")
+    logger.info(f"Completed: {summary.completed_at}")
+    logger.info("")
 
-    # Print details for failed certificates
-    failed = [r for r in results if r.status == RenewalStatus.FAILED]
-    if failed:
-        logger.error("\nFailed certificates:")
-        for r in failed:
-            logger.error(f"  - {r.vault_name}/{r.certificate_name}: {r.message}")
+    # Global statistics
+    logger.info("-" * 40)
+    logger.info("GLOBAL STATISTICS")
+    logger.info("-" * 40)
+    logger.info(f"  Total vaults scanned:        {summary.total_vaults}")
+    logger.info(f"  Total certificates evaluated: {summary.total_certificates_evaluated}")
+    logger.info(f"  Renewed successfully:         {summary.total_renewed}")
+    logger.info(f"  Skipped (not expiring):       {summary.total_skipped}")
+    logger.info(f"  Ignored (in ignore list):     {summary.total_ignored}")
+    logger.info(f"  Failed:                       {summary.total_failed}")
+    logger.info("")
 
-    return counts
+    # Per-vault details
+    if summary.vaults:
+        logger.info("-" * 40)
+        logger.info("PER-VAULT DETAILS")
+        logger.info("-" * 40)
+
+        for vault in summary.vaults:
+            # Vault header
+            vault_status = "ERROR" if vault.has_failures else "OK"
+            logger.info(f"\n  [{vault_status}] {vault.name}")
+
+            if vault.error:
+                logger.error(f"      Vault Error: {vault.error}")
+
+            if vault.certificates_discovered > 0:
+                logger.info(f"      Discovered: {vault.certificates_discovered}, "
+                          f"Selected: {vault.certificates_selected}, "
+                          f"Ignored: {vault.certificates_ignored}")
+
+            # Certificate details
+            for result in vault.results:
+                status_icon = {
+                    RenewalStatus.RENEWED: "SUCCESS",
+                    RenewalStatus.SKIPPED: "SKIPPED",
+                    RenewalStatus.IGNORED: "IGNORED",
+                    RenewalStatus.FAILED: "FAILED",
+                }.get(result.status, "UNKNOWN")
+
+                if result.status == RenewalStatus.FAILED:
+                    logger.error(f"      [{status_icon}] {result.certificate_name}: {result.message}")
+                elif result.status == RenewalStatus.RENEWED:
+                    logger.info(f"      [{status_icon}] {result.certificate_name}")
+                else:
+                    logger.info(f"      [{status_icon}] {result.certificate_name}: {result.message}")
+
+    # Global errors (outside vault processing)
+    if summary.global_errors:
+        logger.info("")
+        logger.error("-" * 40)
+        logger.error("GLOBAL ERRORS")
+        logger.error("-" * 40)
+        for error in summary.global_errors:
+            logger.error(f"  - {error}")
+
+    # Failed certificates summary (easy to spot)
+    failed_certs = []
+    for vault in summary.vaults:
+        for result in vault.results:
+            if result.status == RenewalStatus.FAILED:
+                failed_certs.append(f"{vault.name}/{result.certificate_name}")
+
+    if failed_certs:
+        logger.info("")
+        logger.error("-" * 40)
+        logger.error("FAILED CERTIFICATES")
+        logger.error("-" * 40)
+        for cert in failed_certs:
+            logger.error(f"  - {cert}")
+
+    # Renewed certificates summary
+    renewed_certs = []
+    for vault in summary.vaults:
+        for result in vault.results:
+            if result.status == RenewalStatus.RENEWED:
+                renewed_certs.append(f"{vault.name}/{result.certificate_name}")
+
+    if renewed_certs:
+        logger.info("")
+        logger.info("-" * 40)
+        logger.info("RENEWED CERTIFICATES")
+        logger.info("-" * 40)
+        for cert in renewed_certs:
+            logger.info(f"  - {cert}")
+
+    # Exit code
+    logger.info("")
+    logger.info(separator)
+    logger.info(f"Exit Code: {summary.exit_code}")
+    logger.info(separator)
+
+    # Optional JSON output for machine parsing
+    if output_json:
+        logger.info("")
+        logger.info("--- BEGIN JSON SUMMARY ---")
+        print(summary.to_json())
+        logger.info("--- END JSON SUMMARY ---")
 
 
 def main() -> int:
     """
     Main entry point.
+
+    Handles all execution modes (create, renew, auto) and produces a comprehensive
+    execution summary with proper exit codes for CI/CD integration.
+
+    Exit Codes:
+        0 - All operations succeeded
+        1 - One or more operations failed
+        2 - Configuration error
 
     Returns:
         Exit code (0 for success, non-zero for failure)
@@ -749,9 +1026,22 @@ def main() -> int:
 
     # Set AWS region from command line argument (highest priority)
     if args.aws_region:
-        import os
         os.environ["AWS_DEFAULT_REGION"] = args.aws_region
         logger.info(f"AWS region set to: {args.aws_region}")
+
+    # Determine task type for summary
+    if args.task == "create":
+        task_type = "create"
+    elif args.auto:
+        task_type = "renew-auto"
+    else:
+        task_type = "renew-single"
+
+    # Initialize execution summary
+    summary = ExecutionSummary(
+        task=task_type,
+        dry_run=args.dry_run,
+    )
 
     try:
         # Load configuration
@@ -770,12 +1060,12 @@ def main() -> int:
         if pfx_password:
             logger.info("PFX password configured")
 
-        # Process certificates
-        results: List[RenewalResult] = []
-
+        # Process based on task/mode
         if args.task == "create":
             # Create mode - create new certificate and upload to Key Vault
             domains = [d.strip() for d in args.san.split(",")]
+            vault_name = args.vault_url.split("//")[1].split(".")[0]
+
             result = create_certificate(
                 domains=domains,
                 cert_name=args.certificate_name,
@@ -785,19 +1075,36 @@ def main() -> int:
                 dry_run=args.dry_run,
                 pfx_password=pfx_password,
             )
-            results.append(result)
+
+            # Create vault summary for create task
+            vault_summary = VaultSummary(
+                name=vault_name,
+                url=args.vault_url,
+                certificates_discovered=1,
+                certificates_selected=1,
+            )
+            vault_summary.results.append(result)
+
+            if result.status == RenewalStatus.RENEWED:
+                vault_summary.renewed = 1
+            elif result.status == RenewalStatus.FAILED:
+                vault_summary.failed = 1
+
+            summary.add_vault_summary(vault_summary)
+
         elif args.auto:
             # Automatic mode - process all vaults
             logger.info(f"\nProcessing {len(config.vaults)} vault(s)...")
 
             for vault_config in config.vaults:
-                vault_results = process_vault(
+                vault_summary = process_vault(
                     vault_config=vault_config,
                     config=config,
                     dry_run=args.dry_run,
                     pfx_password=pfx_password,
                 )
-                results.extend(vault_results)
+                summary.add_vault_summary(vault_summary)
+
         else:
             # Manual mode - process single certificate
             result = process_single_certificate(
@@ -807,26 +1114,51 @@ def main() -> int:
                 dry_run=args.dry_run,
                 pfx_password=pfx_password,
             )
-            results.append(result)
 
-        # Print summary
-        counts = print_summary(results)
+            # Find vault URL from config
+            vault_url = ""
+            for vc in config.vaults:
+                if vc.name == args.vault_name:
+                    vault_url = vc.url
+                    break
 
-        # Determine exit code
-        if counts["failed"] > 0:
-            return 1
-        return 0
+            # Create vault summary for single cert mode
+            vault_summary = VaultSummary(
+                name=args.vault_name,
+                url=vault_url,
+                certificates_discovered=1,
+                certificates_selected=1,
+            )
+            vault_summary.results.append(result)
+
+            if result.status == RenewalStatus.RENEWED:
+                vault_summary.renewed = 1
+            elif result.status == RenewalStatus.SKIPPED:
+                vault_summary.skipped = 1
+            elif result.status == RenewalStatus.FAILED:
+                vault_summary.failed = 1
+
+            summary.add_vault_summary(vault_summary)
 
     except ConfigurationError as e:
-        logger.error(f"Configuration error: {e}")
-        return 2
+        error_msg = f"Configuration error: {e}"
+        logger.error(error_msg)
+        summary.add_global_error(error_msg)
+        summary.exit_code = 2
 
     except Exception as e:
-        logger.error(f"Fatal error: {e}")
+        error_msg = f"Fatal error: {e}"
+        logger.error(error_msg)
+        summary.add_global_error(error_msg)
         if args.verbose:
             import traceback
             traceback.print_exc()
-        return 1
+
+    # Finalize and print summary
+    summary.finalize()
+    print_execution_summary(summary, output_json=args.json_summary)
+
+    return summary.exit_code
 
 
 if __name__ == "__main__":
