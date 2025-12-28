@@ -23,6 +23,14 @@ settings:
   certbot_logs_dir: "/tmp/certbot-logs"
   certbot_config_dir: "/tmp/certbot-config"
 
+  # Certificate key configuration
+  # key_type: "rsa" or "ecdsa" (default: rsa)
+  key_type: "rsa"
+  # rsa_key_size: 2048, 3072, or 4096 (default: 2048, used when key_type is rsa)
+  rsa_key_size: 2048
+  # elliptic_curve: secp256r1 or secp384r1 (default: secp384r1, used when key_type is ecdsa)
+  elliptic_curve: "secp384r1"
+
 # DNS Provider configurations
 # Used for ACME DNS-01 challenge validation
 dns_providers:

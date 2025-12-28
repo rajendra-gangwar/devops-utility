@@ -197,12 +197,16 @@ cp config.yaml config.local.yaml
 # Global settings
 settings:
   expiration_threshold_days: 10
-  letsencrypt_email: "devops@example.com"
+  letsencrypt_email: "devops@example.com"  # Optional - recommended for notifications
   continue_on_error: true
   cleanup_after_upload: true
   certbot_work_dir: "/tmp/certbot"
   certbot_logs_dir: "/tmp/certbot-logs"
   certbot_config_dir: "/tmp/certbot-config"
+  # Certificate key configuration
+  key_type: "rsa"           # "rsa" or "ecdsa" (default: rsa)
+  rsa_key_size: 2048        # 2048, 3072, or 4096 (default: 2048)
+  elliptic_curve: "secp384r1"  # secp256r1 or secp384r1 (default: secp384r1)
 
 # DNS Provider configurations
 # DNS provider is auto-detected by matching certificate domains to these zones
@@ -247,9 +251,14 @@ vaults:
 | Field | Default | Description |
 |-------|---------|-------------|
 | `expiration_threshold_days` | 10 | Days before expiry to trigger renewal |
-| `letsencrypt_email` | (required) | Email for Let's Encrypt notifications |
+| `letsencrypt_email` | `""` (empty) | Email for Let's Encrypt notifications (optional) |
 | `continue_on_error` | true | Continue processing if a certificate fails |
 | `cleanup_after_upload` | true | Delete local cert files after upload |
+| `key_type` | `rsa` | Certificate key type: `rsa` or `ecdsa` |
+| `rsa_key_size` | 2048 | RSA key size: 2048, 3072, or 4096 (when key_type is rsa) |
+| `elliptic_curve` | `secp384r1` | ECDSA curve: `secp256r1` or `secp384r1` (when key_type is ecdsa) |
+
+**Note on `letsencrypt_email`:** This field is optional. If left empty or not provided, the script will register with Let's Encrypt without an email address using `--register-unsafely-without-email`. While this works, it's recommended to provide an email to receive important notifications about certificate expiration and renewal issues.
 
 #### dns_providers.route53.accounts
 
@@ -383,6 +392,9 @@ python main.py --task create \
 | `--dry-run` | Test mode, no actual changes |
 | `--threshold` | Override expiration threshold (days) |
 | `--pfx-password` | Password for PFX (falls back to PFX_PASSWORD env var) |
+| `--key-type` | Certificate key type: rsa or ecdsa (overrides config) |
+| `--rsa-key-size` | RSA key size: 2048, 3072, or 4096 (overrides config) |
+| `--elliptic-curve` | ECDSA curve: secp256r1 or secp384r1 (overrides config) |
 | `--verbose, -v` | Enable debug logging |
 | `--no-color` | Disable colored output |
 

@@ -131,6 +131,10 @@ class Settings:
     certbot_work_dir: str = "/tmp/certbot"
     certbot_logs_dir: str = "/tmp/certbot-logs"
     certbot_config_dir: str = "/tmp/certbot-config"
+    # Certificate key configuration
+    key_type: str = "rsa"  # "rsa" or "ecdsa"
+    rsa_key_size: int = 2048  # 2048, 3072, or 4096
+    elliptic_curve: str = "secp384r1"  # secp256r1 or secp384r1
 
 
 @dataclass
@@ -263,6 +267,11 @@ def _parse_settings(data: Dict[str, Any]) -> Settings:
     Returns:
         Settings instance
     """
+    # Parse key configuration
+    key_type = data.get("key_type", "rsa").lower()
+    rsa_key_size = data.get("rsa_key_size", 2048)
+    elliptic_curve = data.get("elliptic_curve", "secp384r1").lower()
+
     settings = Settings(
         expiration_threshold_days=data.get("expiration_threshold_days", 10),
         letsencrypt_email=data.get("letsencrypt_email", ""),
@@ -272,6 +281,9 @@ def _parse_settings(data: Dict[str, Any]) -> Settings:
         certbot_work_dir=data.get("certbot_work_dir", "/tmp/certbot"),
         certbot_logs_dir=data.get("certbot_logs_dir", "/tmp/certbot-logs"),
         certbot_config_dir=data.get("certbot_config_dir", "/tmp/certbot-config"),
+        key_type=key_type,
+        rsa_key_size=rsa_key_size,
+        elliptic_curve=elliptic_curve,
     )
 
     # Validate settings
@@ -280,6 +292,25 @@ def _parse_settings(data: Dict[str, Any]) -> Settings:
     if settings.expiration_threshold_days > 90:
         raise ConfigurationError("expiration_threshold_days should not exceed 90")
     # Note: letsencrypt_email is optional. If empty, certbot will use --register-unsafely-without-email
+
+    # Validate key configuration
+    valid_key_types = ["rsa", "ecdsa"]
+    if settings.key_type not in valid_key_types:
+        raise ConfigurationError(
+            f"Invalid key_type '{settings.key_type}'. Must be one of: {', '.join(valid_key_types)}"
+        )
+
+    valid_rsa_sizes = [2048, 3072, 4096]
+    if settings.rsa_key_size not in valid_rsa_sizes:
+        raise ConfigurationError(
+            f"Invalid rsa_key_size '{settings.rsa_key_size}'. Must be one of: {', '.join(map(str, valid_rsa_sizes))}"
+        )
+
+    valid_curves = ["secp256r1", "secp384r1"]
+    if settings.elliptic_curve not in valid_curves:
+        raise ConfigurationError(
+            f"Invalid elliptic_curve '{settings.elliptic_curve}'. Must be one of: {', '.join(valid_curves)}"
+        )
 
     return settings
 

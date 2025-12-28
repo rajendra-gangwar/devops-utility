@@ -359,6 +359,29 @@ Examples:
         help="Output machine-readable JSON summary at the end of execution",
     )
 
+    # Key type configuration (overrides config.yaml)
+    parser.add_argument(
+        "--key-type",
+        type=str,
+        choices=["rsa", "ecdsa"],
+        default=None,
+        help="Certificate key type: rsa or ecdsa (overrides config.yaml)",
+    )
+    parser.add_argument(
+        "--rsa-key-size",
+        type=int,
+        choices=[2048, 3072, 4096],
+        default=None,
+        help="RSA key size: 2048, 3072, or 4096 (overrides config.yaml)",
+    )
+    parser.add_argument(
+        "--elliptic-curve",
+        type=str,
+        choices=["secp256r1", "secp384r1"],
+        default=None,
+        help="ECDSA curve: secp256r1 or secp384r1 (overrides config.yaml)",
+    )
+
     args = parser.parse_args()
 
     # Validate arguments based on task/mode
@@ -980,11 +1003,18 @@ def print_execution_summary(
         for cert in renewed_certs:
             logger.info(f"  - {cert}")
 
-    # Exit code
+    # Final status and exit code
     logger.info("")
     logger.info(separator)
     logger.info(f"Exit Code: {summary.exit_code}")
     logger.info(separator)
+
+    # Output status line for CI/CD pipeline parsing
+    # This line can be captured by GitHub Actions using grep or output parsing
+    if summary.success:
+        print("PIPELINE_STATUS=SUCCESS")
+    else:
+        print("PIPELINE_STATUS=FAILURE")
 
     # Optional JSON output for machine parsing
     if output_json:
@@ -1054,6 +1084,17 @@ def main() -> int:
 
         if args.dry_run:
             config.settings.dry_run = True
+
+        # Apply key type overrides from CLI
+        if args.key_type:
+            config.settings.key_type = args.key_type.lower()
+            logger.info(f"Key type overridden to: {args.key_type}")
+        if args.rsa_key_size:
+            config.settings.rsa_key_size = args.rsa_key_size
+            logger.info(f"RSA key size overridden to: {args.rsa_key_size}")
+        if args.elliptic_curve:
+            config.settings.elliptic_curve = args.elliptic_curve.lower()
+            logger.info(f"Elliptic curve overridden to: {args.elliptic_curve}")
 
         # Get PFX password (command-line > env var > empty)
         pfx_password = get_pfx_password(args.pfx_password)

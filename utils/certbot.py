@@ -399,6 +399,17 @@ def run_certbot_renewal(
     for domain in domains:
         cmd.extend(["-d", domain])
 
+    # Add key type configuration
+    key_type = config.settings.key_type.lower()
+    cmd.extend(["--key-type", key_type])
+
+    if key_type == "rsa":
+        cmd.extend(["--rsa-key-size", str(config.settings.rsa_key_size)])
+        logger.info(f"Using RSA key with {config.settings.rsa_key_size}-bit size")
+    elif key_type == "ecdsa":
+        cmd.extend(["--elliptic-curve", config.settings.elliptic_curve])
+        logger.info(f"Using ECDSA key with {config.settings.elliptic_curve} curve")
+
     # Setup provider-specific options
     env_vars = os.environ.copy()
     azure_creds_file = None
