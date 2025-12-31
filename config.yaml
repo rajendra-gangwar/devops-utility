@@ -7,7 +7,7 @@
 # Global settings
 settings:
   # Days before expiration to trigger renewal (default: 10)
-  expiration_threshold_days: 20
+  expiration_threshold_days: 86
 
   # Email address for Let's Encrypt registration/notifications
   letsencrypt_email: ""
@@ -68,10 +68,46 @@ vaults:
   # Infra Certificate Key Vault
   - name: "certificate-kv001"
     url: "https://certificate-kv001.vault.azure.net/"
+    include_certificates: []
     # Certificates to skip (e.g., manually managed, imported, non-LE)
     ignore_certificates: []
 
   - name: "prd-docsciencepro-vault"
     url: "https://prd-docsciencepro-vault.vault.azure.net/"
+    include_certificates: []
     # Certificates to skip (e.g., manually managed, imported, non-LE)
     ignore_certificates: []
+
+# Notification Configuration
+# ==========================
+# Configure notification channels for certificate renewal events.
+# Notifications are sent per-certificate for both success and failure events.
+#
+# Supported channels:
+#   - email: SendGrid API for email notifications
+#   - teams: Microsoft Teams incoming webhooks
+#
+# Notification failures are logged but do NOT affect the main renewal workflow.
+notifications:
+  # Email notifications via SendGrid
+  email:
+    enabled: false
+    # Sender email address (must be verified in SendGrid)
+    from_email: "certificates@example.com"
+    # Recipient email addresses
+    to_emails:
+      - "devops@example.com"
+      - "security@example.com"
+    # Optional: Custom email template (HTML)
+    # If not specified, a default template is used
+    # template_path: "templates/email_notification.html"
+
+  # Microsoft Teams notifications via incoming webhook
+  teams:
+    enabled: true
+    # Webhook URL is set via TEAMS_WEBHOOK_URL environment variable
+    # Create webhook via: Teams Channel > Connectors > Incoming Webhook
+
+    # Optional: Custom message template (JSON Adaptive Card)
+    # If not specified, a default Adaptive Card is used
+    # template_path: "templates/teams_notification.json"
