@@ -7,7 +7,7 @@
 # Global settings
 settings:
   # Days before expiration to trigger renewal (default: 10)
-  expiration_threshold_days: 86
+  expiration_threshold_days: 89
 
   # Email address for Let's Encrypt registration/notifications
   letsencrypt_email: ""
