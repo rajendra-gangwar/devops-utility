@@ -45,7 +45,6 @@ dns_providers:
     accounts:
       "443052110792":
         hosted_zones:
-          - "dev.app.docscience.ai"
           - "dev.docscience.ai"
         # IAM role to assume for this account (for cross-account access)
         role_arn: "arn:aws:iam::443052110792:role/github-action-fed-role"
@@ -58,8 +57,8 @@ dns_providers:
         zones:
           - zone: "docsciencepro.nexyom.com"
             resource_group: "docsciencepro-infrastructure-rg"
-          - zone: "pulse.nexyom.com"
-            resource_group: "docsciencepro-infrastructure-rg"
+          # - zone: "pulse.nexyom.com"
+          #   resource_group: "docsciencepro-infrastructure-rg"
 
 # Azure Key Vaults to scan for expiring certificates
 # All certificates in each vault will be checked automatically
