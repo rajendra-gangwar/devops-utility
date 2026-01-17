@@ -7,7 +7,7 @@
 # Global settings
 settings:
   # Days before expiration to trigger renewal (default: 10)
-  expiration_threshold_days: 10
+  expiration_threshold_days: 90
 
   # Email address for Let's Encrypt registration/notifications
   letsencrypt_email: ""
@@ -57,8 +57,8 @@ dns_providers:
         zones:
           - zone: "docsciencepro.nexyom.com"
             resource_group: "docsciencepro-infrastructure-rg"
-          # - zone: "pulse.nexyom.com"
-          #   resource_group: "docsciencepro-infrastructure-rg"
+          - zone: "pulse.nexyom.com"
+            resource_group: "docsciencepro-infrastructure-rg"
 
 # Azure Key Vaults to scan for expiring certificates
 # All certificates in each vault will be checked automatically
