@@ -370,6 +370,7 @@ def run_certbot_renewal(
     config: Config,
     dns_zone_info: Optional[Dict[str, Any]] = None,
     use_staging: bool = False,
+    dns_validation_timeout: Optional[int] = None,
 ) -> Dict[str, str]:
     """
     Run Certbot to renew a certificate.
@@ -381,6 +382,7 @@ def run_certbot_renewal(
         config: Global configuration
         dns_zone_info: Optional DNS zone configuration
         use_staging: If True, use Let's Encrypt staging environment
+        dns_validation_timeout: DNS propagation wait time in seconds (default: 60)
 
     Returns:
         Dictionary with paths to certificate files:
@@ -455,15 +457,18 @@ def run_certbot_renewal(
             logger.info("Using Route53 for DNS validation")
             aws_env = _setup_aws_credentials(dns_zone_info)
             env_vars.update(aws_env)
-            cmd.extend(["--dns-route53"])
+            propagation_seconds = dns_validation_timeout if dns_validation_timeout is not None else 60
+            cmd.extend(["--dns-route53", f"--dns-route53-propagation-seconds={propagation_seconds}"])
 
         elif dns_provider == "azure":
             logger.info("Using Azure DNS for DNS validation")
             azure_env, azure_creds_file = _setup_azure_credentials(dns_zone_info)
             env_vars.update(azure_env)
+            propagation_seconds = dns_validation_timeout if dns_validation_timeout is not None else 60
             cmd.extend([
                 "--authenticator", "dns-azure",
                 "--dns-azure-config", azure_creds_file,
+                f"--dns-azure-propagation-seconds={propagation_seconds}",
             ])
         else:
             raise CertbotError(f"Unknown DNS provider: {dns_provider}")
@@ -476,7 +481,7 @@ def run_certbot_renewal(
             env=env_vars,
             capture_output=True,
             text=True,
-            timeout=300,  # 5 minute timeout
+            timeout=max(dns_validation_timeout * 2, 300) if dns_validation_timeout is not None else 300,
         )
 
         if result.returncode != 0:
@@ -512,6 +517,7 @@ def run_certbot_create(
     config: Config,
     dns_zone_info: Optional[Dict[str, Any]] = None,
     use_staging: bool = False,
+    dns_validation_timeout: Optional[int] = None,
 ) -> Dict[str, str]:
     """
     Run Certbot to create a new certificate.
@@ -526,6 +532,7 @@ def run_certbot_create(
         config: Global configuration
         dns_zone_info: Optional DNS zone configuration
         use_staging: If True, use Let's Encrypt staging environment
+        dns_validation_timeout: DNS propagation wait time in seconds (default: 60)
 
     Returns:
         Dictionary with paths to certificate files:
@@ -545,6 +552,7 @@ def run_certbot_create(
         config=config,
         dns_zone_info=dns_zone_info,
         use_staging=use_staging,
+        dns_validation_timeout=dns_validation_timeout,
     )
 
 

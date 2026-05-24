@@ -424,6 +424,12 @@ Examples:
         default=None,
         help="ECDSA curve: secp256r1 or secp384r1 (overrides config.yaml)",
     )
+    parser.add_argument(
+        "--dns-validation-timeout",
+        type=int,
+        default=None,
+        help="DNS propagation wait time in seconds (default: 60)",
+    )
 
     # Let's Encrypt environment selection
     parser.add_argument(
@@ -589,6 +595,7 @@ def process_certificate_group(
     artifact_dir: Optional[str],
     notification_manager: Optional[NotificationManager],
     use_staging: bool = False,
+    dns_validation_timeout: Optional[int] = None,
 ) -> List[RenewalResult]:
     """
     Process a group of certificates with identical SANs.
@@ -681,6 +688,7 @@ def process_certificate_group(
             config=config,
             dns_zone_info=dns_zone_info,
             use_staging=use_staging,
+            dns_validation_timeout=dns_validation_timeout,
         )
 
         # Convert to PFX format ONCE
@@ -849,6 +857,7 @@ def process_certificate(
     pfx_password: Optional[str] = None,
     notification_manager: Optional[NotificationManager] = None,
     use_staging: bool = False,
+    dns_validation_timeout: Optional[int] = None,
 ) -> RenewalResult:
     """
     Process a single certificate for potential renewal.
@@ -939,6 +948,7 @@ def process_certificate(
             config=config,
             dns_zone_info=dns_zone_info,
             use_staging=use_staging,
+            dns_validation_timeout=dns_validation_timeout,
         )
 
         # Convert to PFX format
@@ -1067,6 +1077,7 @@ def process_vault(
     pfx_password: Optional[str] = None,
     notification_manager: Optional[NotificationManager] = None,
     use_staging: bool = False,
+    dns_validation_timeout: Optional[int] = None,
 ) -> VaultSummary:
     """
     Process certificates in a vault based on include/ignore configuration.
@@ -1146,6 +1157,7 @@ def process_vault(
                 pfx_password=pfx_password,
                 notification_manager=notification_manager,
                 use_staging=use_staging,
+                dns_validation_timeout=dns_validation_timeout,
             )
             vault_summary.results.append(result)
 
@@ -1185,6 +1197,7 @@ def process_single_certificate(
     pfx_password: Optional[str] = None,
     notification_manager: Optional[NotificationManager] = None,
     use_staging: bool = False,
+    dns_validation_timeout: Optional[int] = None,
 ) -> RenewalResult:
     """
     Process a single certificate in manual mode.
@@ -1244,6 +1257,7 @@ def process_single_certificate(
             pfx_password=pfx_password,
             notification_manager=notification_manager,
             use_staging=use_staging,
+            dns_validation_timeout=dns_validation_timeout,
         )
 
     except Exception as e:
@@ -1266,6 +1280,7 @@ def create_certificate(
     pfx_password: Optional[str] = None,
     notification_manager: Optional[NotificationManager] = None,
     use_staging: bool = False,
+    dns_validation_timeout: Optional[int] = None,
 ) -> RenewalResult:
     """
     Create a new certificate and upload to Key Vault.
@@ -1324,6 +1339,7 @@ def create_certificate(
             config=config,
             dns_zone_info=dns_zone_info,
             use_staging=use_staging,
+            dns_validation_timeout=dns_validation_timeout,
         )
 
         # Convert to PFX format
@@ -1660,6 +1676,7 @@ def main() -> int:
                 pfx_password=pfx_password,
                 notification_manager=notification_manager,
                 use_staging=args.use_staging,
+                dns_validation_timeout=args.dns_validation_timeout,
             )
 
             # Create vault summary for create task
@@ -1717,6 +1734,7 @@ def main() -> int:
                     artifact_dir=args.artifact_dir,
                     notification_manager=notification_manager,
                     use_staging=args.use_staging,
+                    dns_validation_timeout=args.dns_validation_timeout,
                 )
 
                 # Track if this group was renewed
@@ -1776,6 +1794,7 @@ def main() -> int:
                 pfx_password=pfx_password,
                 notification_manager=notification_manager,
                 use_staging=args.use_staging,
+                dns_validation_timeout=args.dns_validation_timeout,
             )
 
             # Find vault URL from config
