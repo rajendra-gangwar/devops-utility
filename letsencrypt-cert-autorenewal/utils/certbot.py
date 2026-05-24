@@ -363,6 +363,82 @@ LETSENCRYPT_PRODUCTION_URL = "https://acme-v02.api.letsencrypt.org/directory"
 LETSENCRYPT_STAGING_URL = "https://acme-staging-v02.api.letsencrypt.org/directory"
 
 
+def _write_manual_auth_hook(poll_timeout: int) -> str:
+    """
+    Write a temporary certbot manual-auth-hook script.
+
+    The hook prints the required DNS TXT record and polls DNS until the
+    record propagates, so certbot can run non-interactively even when DNS
+    must be added by hand.
+
+    Returns:
+        Path to the executable hook script.
+    """
+    hook_script = f"""\
+#!/usr/bin/env python3
+import os
+import sys
+import time
+import subprocess
+
+domain = os.environ.get("CERTBOT_DOMAIN", "")
+validation = os.environ.get("CERTBOT_VALIDATION", "")
+record_name = f"_acme-challenge.{{domain}}"
+timeout = {poll_timeout}
+
+print(flush=True)
+print("=" * 60, flush=True)
+print("MANUAL DNS CHALLENGE REQUIRED", flush=True)
+print("=" * 60, flush=True)
+print(f"Add the following DNS TXT record:", flush=True)
+print(f"  Name:  {{record_name}}", flush=True)
+print(f"  Value: {{validation}}", flush=True)
+print("=" * 60, flush=True)
+print(f"Waiting up to {{timeout}}s for DNS propagation...", flush=True)
+sys.stdout.flush()
+
+start = time.time()
+while time.time() - start < timeout:
+    try:
+        result = subprocess.run(
+            ["dig", "+short", "TXT", record_name],
+            capture_output=True, text=True, timeout=10,
+        )
+        if validation in result.stdout:
+            print(f"DNS record verified after {{int(time.time() - start)}}s.", flush=True)
+            sys.exit(0)
+    except Exception:
+        pass
+    time.sleep(15)
+
+print(f"Timeout reached after {{timeout}}s - proceeding anyway.", flush=True)
+sys.exit(0)
+"""
+    fd, hook_path = tempfile.mkstemp(suffix=".py", prefix="certbot-manual-hook-")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(hook_script)
+        os.chmod(hook_path, 0o755)
+    except Exception:
+        os.close(fd)
+        raise
+    return hook_path
+
+
+def _write_manual_cleanup_hook() -> str:
+    """Write a no-op certbot manual-cleanup-hook script."""
+    hook_script = "#!/usr/bin/env python3\n# cleanup: nothing to do for manual DNS\n"
+    fd, hook_path = tempfile.mkstemp(suffix=".py", prefix="certbot-manual-cleanup-")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(hook_script)
+        os.chmod(hook_path, 0o755)
+    except Exception:
+        os.close(fd)
+        raise
+    return hook_path
+
+
 def run_certbot_renewal(
     domains: List[str],
     dns_provider: str,
@@ -456,6 +532,7 @@ def run_certbot_renewal(
     # Setup provider-specific options
     env_vars = os.environ.copy()
     azure_creds_file = None
+    manual_hook_file = None
 
     try:
         if dns_provider == "route53":
@@ -477,12 +554,19 @@ def run_certbot_renewal(
             ])
 
         elif dns_provider == "manual":
+            poll_timeout = dns_validation_timeout if dns_validation_timeout is not None else 300
             logger.info("No DNS zone configured - using manual DNS validation")
-            logger.info("  Certbot will print a DNS TXT record for each domain.")
-            logger.info("  Add the record(s) to your DNS provider, then press Enter to continue.")
+            logger.info("  A DNS TXT record will be printed to the log.")
+            logger.info(f"  Add the record to your DNS provider; the script will poll for up to {poll_timeout}s.")
+            manual_hook_file = _write_manual_auth_hook(poll_timeout)
+            cleanup_hook_file = _write_manual_cleanup_hook()
+            # Re-add --non-interactive now that we use a hook (no TTY needed)
+            cmd.insert(2, "--non-interactive")
             cmd.extend([
                 "--manual",
                 "--preferred-challenges", "dns",
+                "--manual-auth-hook", manual_hook_file,
+                "--manual-cleanup-hook", cleanup_hook_file,
             ])
 
         else:
@@ -492,8 +576,6 @@ def run_certbot_renewal(
         logger.debug(f"Running: {' '.join(cmd)}")
 
         if is_manual:
-            # Interactive mode: inherit stdin/stdout/stderr so the user can
-            # see the DNS challenge prompt and press Enter to continue.
             result = subprocess.run(cmd, env=env_vars)
         else:
             result = subprocess.run(
@@ -532,6 +614,9 @@ def run_certbot_renewal(
         # Cleanup Azure credentials file
         if azure_creds_file and os.path.exists(azure_creds_file):
             os.unlink(azure_creds_file)
+        # Cleanup manual auth hook script
+        if manual_hook_file and os.path.exists(manual_hook_file):
+            os.unlink(manual_hook_file)
 
 
 def run_certbot_create(
