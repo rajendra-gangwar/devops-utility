@@ -42,7 +42,7 @@ jobs:
         run: |
           # Run the renewal script and capture output
           python main.py --auto --verbose 2>&1 | tee renewal_output.txt
-          EXIT_CODE=${PIPESTATUS[0]}
+          EXIT_CODE=${PIPESTATUS[0]}--use-staging 
 
           # Extract PIPELINE_STATUS from output
           PIPELINE_STATUS=$(grep "^PIPELINE_STATUS=" renewal_output.txt | cut -d'=' -f2 || echo "UNKNOWN")

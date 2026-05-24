@@ -89,7 +89,7 @@ jobs:
           PFX_PASSWORD: ${{ secrets.PFX_PASSWORD }}
         run: |
           # Build base command
-          CMD="python main.py --task create \
+          CMD="python main.py --use-staging --task create \
             --san \"${{ inputs.san }}\" \
             --vault-url \"${{ inputs.vault_url }}\" \
             --subscription \"${{ inputs.subscription }}\" \
