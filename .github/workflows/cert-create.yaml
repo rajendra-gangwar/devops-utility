@@ -78,11 +78,13 @@ jobs:
           python-version: '3.11'
 
       - name: Install dependencies
+        working-directory: letsencrypt-cert-autorenewal
         run: |
           sudo apt-get update
           pip install -r requirements.txt
           
       - name: Create certificate
+        working-directory: letsencrypt-cert-autorenewal
         env:
           AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
           AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
