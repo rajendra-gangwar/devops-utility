@@ -12,7 +12,7 @@ settings:
   # Email address for Let's Encrypt registration/notifications (optional)
   # If empty or not provided, registers without email (--register-unsafely-without-email)
   # Recommended to set for important expiry/renewal notifications
-  letsencrypt_email: "devops@example.com"
+  letsencrypt_email: ""
 
   # Continue processing other certificates if one fails
   continue_on_error: true
