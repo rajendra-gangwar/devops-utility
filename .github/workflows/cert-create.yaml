@@ -58,7 +58,7 @@ permissions:
   contents: read
 
 jobs:
-  create:
+  Manual-Certificate:
     runs-on: ubuntu-latest
     environment: deploy
     steps:
