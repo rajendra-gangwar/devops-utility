@@ -26,6 +26,8 @@ This solution uses **Certbot DNS plugins** which **automatically handle DNS reco
 
 - **Certificate Auto-Discovery**: Automatically finds all certificates in each vault
 - **Let's Encrypt Verification**: Only renews certificates issued by Let's Encrypt
+- **Duplicate Detection**: Identifies certificates with identical SANs across vaults
+- **Smart Renewal**: Renews duplicate certificates once and uploads to all vaults
 - **Ignore List**: Skip specific certificates per vault
 - **Dual Execution Modes**: Automatic (scan all vaults) or Manual (specific certificate)
 - **Multi-Vault Support**: Process multiple Azure Key Vaults in a single run
@@ -35,6 +37,7 @@ This solution uses **Certbot DNS plugins** which **automatically handle DNS reco
 - **Dry-Run Mode**: Test without making actual changes
 - **Colored Logging**: Clear, structured output with color-coded status
 - **Notification System**: Email (SendGrid) and Microsoft Teams notifications for renewal events
+- **Artifact Export**: Save renewed certificates as PFX files for GitHub Actions artifacts
 
 ## Project Structure
 
@@ -359,16 +362,58 @@ notifications:
 - Notifications are sent for **every certificate processed** (success or failure)
 - Notification failures are **logged but do not crash** the main workflow
 - Both channels can be enabled simultaneously
-- Custom templates support variable substitution (`{{vault_name}}`, `{{certificate_name}}`, etc.)
+- Custom templates support variable substitution (see Template Customization below)
+- **Notification title/subject format:** `<STATUS>: Let's Encrypt Certificate Auto Renewal Notification for <certificate_name>`
+- **Expiry date in notifications:**
+  - **SUCCESS**: Shows the **new certificate expiry date** (parsed from the renewed certificate)
+  - **FAILURE**: Shows the **old certificate expiry date** (still relevant since renewal failed)
 
-**Email notification details include:**
+**Notification details include:**
 - Vault name
 - Certificate name
 - Common Name (CN)
 - Subject Alternative Names (SAN)
-- Expiry date
+- Expiry date (new or old based on status)
 - Renewal status (SUCCESS/FAILED)
+- Status emoji (✅ for success, ❌ for failure)
 - Failure reason (if applicable)
+
+#### Template Customization
+
+You can customize notification templates by providing your own HTML (email) or JSON (Teams) files.
+
+**Available template placeholders:**
+
+| Placeholder | Description |
+|-------------|-------------|
+| `{{vault_name}}` | Azure Key Vault name |
+| `{{certificate_name}}` | Certificate name in Key Vault |
+| `{{common_name}}` | Certificate Common Name (CN) |
+| `{{san_list}}` | Subject Alternative Names (comma-separated) |
+| `{{expiry_date}}` | Certificate expiry date (new for SUCCESS, old for FAILURE) |
+| `{{status}}` | Renewal status: `SUCCESS` or `FAILED` |
+| `{{status_emoji}}` | Status emoji: ✅ (success) or ❌ (failure) |
+| `{{failure_reason}}` | Error message if renewal failed (empty for success) |
+
+**Email-only placeholders** (for styling based on status):
+
+| Placeholder | SUCCESS Value | FAILED Value |
+|-------------|---------------|--------------|
+| `{{header_bg_color}}` | `#28a745` (green) | `#dc3545` (red) |
+| `{{status_bg_color}}` | `#d4edda` (light green) | `#f8d7da` (light red) |
+| `{{status_text_color}}` | `#155724` (dark green) | `#721c24` (dark red) |
+| `{{border_color}}` | `#28a745` (green) | `#dc3545` (red) |
+| `{{failure_section}}` | Empty | HTML block with failure details |
+
+**Email template notes:**
+- Use **inline styles** for maximum email client compatibility
+- Use **table-based layouts** instead of CSS flexbox/grid
+- Avoid CSS gradients and hover effects (not supported in most email clients)
+- The default template is optimized for Gmail, Outlook, and other major email clients
+
+**Teams template notes:**
+- Must be a valid [Adaptive Card](https://adaptivecards.io/) JSON format
+- The `failure_reason` field shows "N/A" for successful renewals
 
 ## Usage
 
@@ -443,13 +488,16 @@ python main.py --task create \
 | `--subscription` | Create mode: Azure subscription ID |
 | `--config` | Path to config file (default: config.yaml) |
 | `--dry-run` | Test mode, no actual changes |
+| `--use-staging` | Use Let's Encrypt staging environment (for testing) |
 | `--threshold` | Override expiration threshold (days) |
 | `--pfx-password` | Password for PFX (falls back to PFX_PASSWORD env var) |
+| `--artifact-dir` | Directory to save PFX files for GitHub artifacts (e.g., ./artifacts) |
 | `--key-type` | Certificate key type: rsa or ecdsa (overrides config) |
 | `--rsa-key-size` | RSA key size: 2048, 3072, or 4096 (overrides config) |
 | `--elliptic-curve` | ECDSA curve: secp256r1 or secp384r1 (overrides config) |
 | `--verbose, -v` | Enable debug logging |
 | `--no-color` | Disable colored output |
+| `--json-summary` | Output machine-readable JSON summary
 
 ### Exit Codes
 
@@ -459,6 +507,51 @@ python main.py --task create \
 | 1 | Failure (one or more renewals failed) |
 | 2 | Configuration error |
 
+## Let's Encrypt Staging Environment
+
+Use the `--use-staging` flag to issue certificates from Let's Encrypt's staging environment for testing purposes.
+
+### When to Use Staging
+
+- **Testing your setup**: Validate DNS configuration and authentication without hitting rate limits
+- **Development environments**: Test certificate issuance workflows
+- **CI/CD pipeline testing**: Verify the renewal process works correctly
+- **Debugging issues**: Investigate problems without affecting production
+
+### Usage
+
+```bash
+# Test with staging environment
+python main.py --auto --use-staging
+
+# Combine with dry-run for full testing
+python main.py --auto --use-staging --dry-run
+
+# Create a test certificate
+python main.py --task create \
+    --san "test.example.com" \
+    --vault-url https://my-keyvault.vault.azure.net/ \
+    --subscription aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee \
+    --cert-name test-cert \
+    --use-staging
+```
+
+### Important Notes
+
+- **Staging certificates are NOT trusted** by browsers or applications
+- Staging certificates are issued by "Fake LE Intermediate" and "Fake LE Root"
+- Staging environment has much higher rate limits than production
+- The mode is clearly logged at startup and in the execution summary
+
+### Rate Limits
+
+| Environment | Certificates per Domain | Duplicate Certificates |
+|-------------|------------------------|------------------------|
+| Production  | 50 per week            | 5 per week             |
+| Staging     | 30,000 per week        | 30,000 per week        |
+
+For more details, see [Let's Encrypt Rate Limits](https://letsencrypt.org/docs/rate-limits/) and [Staging Environment](https://letsencrypt.org/docs/staging-environment/).
+
 ## Certificate Filtering Logic
 
 The script applies the following filters when processing certificates:
@@ -466,6 +559,97 @@ The script applies the following filters when processing certificates:
 1. **Ignore List**: Certificates in `ignore_certificates` are skipped
 2. **Issuer Check**: Only Let's Encrypt certificates are renewed (others are skipped with a log message)
 3. **Expiration Check**: Only certificates expiring within `expiration_threshold_days` are renewed
+
+## Duplicate Detection & Smart Renewal
+
+When running in automatic mode (`--auto`), the script performs intelligent certificate management:
+
+### How It Works
+
+1. **Global Inventory Scan**: Before any renewals, scans ALL configured vaults
+2. **SAN Signature Matching**: Groups certificates by their Subject Alternative Names (order-independent)
+3. **Duplicate Detection**: Identifies certificates with identical SANs across different vaults
+4. **Smart Renewal**: If any certificate in a group needs renewal:
+   - Renews the certificate ONCE via Let's Encrypt
+   - Uploads the renewed certificate to ALL vaults in the group
+
+### Benefits
+
+- **Reduced Let's Encrypt Requests**: Avoids unnecessary duplicate renewal requests
+- **Consistent Certificates**: All vaults receive the exact same certificate
+- **Efficient Processing**: Single Certbot execution per unique SAN set
+
+### Example Log Output
+
+```
+============================================================
+PHASE 1: Building Global Certificate Inventory
+============================================================
+
+Scanning vault: prod-keyvault
+  Found 5 certificate(s), 5 selected, 0 ignored
+
+Scanning vault: staging-keyvault
+  Found 3 certificate(s), 3 selected, 0 ignored
+
+------------------------------------------------------------
+INVENTORY SUMMARY
+------------------------------------------------------------
+  Total certificates discovered: 8
+  Unique SAN groups: 6
+  Duplicate groups (same SANs across vaults): 2
+  Groups needing renewal: 1
+
+  Duplicate groups detected:
+    SANs: api.example.com, example.com
+      - prod-keyvault/api-cert (OK, 45 days)
+      - staging-keyvault/api-cert (EXPIRING, 5 days)
+------------------------------------------------------------
+
+============================================================
+PHASE 2: Processing Certificate Groups
+============================================================
+
+Processing certificate group: api.example.com, example.com
+  Certificates in group: 2
+  Certificates needing renewal: 1
+  Decision: RENEW (triggered by: staging-keyvault/api-cert)
+  Running Certbot renewal...
+  Converting to PFX format...
+  Uploading to 2 vault(s):
+    - prod-keyvault/api-cert → prod-keyvault-api-cert-20251225.pfx SUCCESS
+    - staging-keyvault/api-cert → staging-keyvault-api-cert-20251225.pfx SUCCESS
+```
+
+## Certificate Artifact Export
+
+Save renewed certificates as PFX files for GitHub Actions artifacts:
+
+```bash
+python main.py --auto --artifact-dir ./artifacts
+```
+
+### Artifact Naming Convention
+
+Files are saved with the format: `<keyvault>-<cert-name>-<YYYYMMDD>.pfx`
+
+Examples:
+- `prod-keyvault-api-cert-20251225.pfx`
+- `staging-keyvault-web-cert-20251225.pfx`
+
+### GitHub Actions Integration
+
+```yaml
+- name: Run certificate renewal
+  run: python main.py --auto --artifact-dir ./artifacts
+
+- name: Upload certificate artifacts
+  uses: actions/upload-artifact@v4
+  with:
+    name: certificates
+    path: ./artifacts/*.pfx
+    retention-days: 7
+```
 
 ## GitHub Actions Examples
 
@@ -623,7 +807,7 @@ jobs:
 | `AZURE_SUBSCRIPTION_ID` | For renewal | Default Azure subscription ID |
 | `PFX_PASSWORD` | No | Password for PFX certificate encryption (see below) |
 | `SENDGRID_API_KEY` | For email | SendGrid API key (required if email notifications enabled) |
-| `TEAMS_WEBHOOK_URL` | For Teams | Microsoft Teams incoming webhook URL (alternative to config) |
+| `TEAMS_WEBHOOK_URL` | For Teams | Microsoft Teams incoming webhook URL (required if Teams notifications enabled) |
 
 ### PFX Password Support
 
@@ -718,11 +902,22 @@ python main.py --auto
 - Check logs for SendGrid API error messages
 
 **Teams notifications not being sent**
-- Verify the webhook URL is correct and active
-- Ensure `TEAMS_WEBHOOK_URL` environment variable is set
+- Verify `TEAMS_WEBHOOK_URL` environment variable is set (this is the only way to configure the webhook URL)
 - Check that `teams.enabled` is `true` in config
+- Verify the webhook URL is correct and active
+- Teams webhooks only work with public channels (not private channels)
 - Teams webhook URLs expire if the connector is removed from the channel
 
 **Notifications sent but content is wrong**
-- If using custom templates, verify variable names match: `{{vault_name}}`, `{{certificate_name}}`, `{{common_name}}`, `{{san_list}}`, `{{expiry_date}}`, `{{status}}`, `{{failure_reason}}`
+- If using custom templates, verify variable names match the available placeholders (see Template Customization section)
 - Check template file path is correct relative to the project root
+- For email templates, ensure you're using inline styles (external CSS is not supported in email clients)
+
+**Expiry date shows old date after successful renewal**
+- This should not happen - successful renewals show the new expiry date parsed from the renewed certificate
+- If this occurs, check that the certificate file was successfully generated by Certbot
+- Verify the `cryptography` library is installed (`pip install cryptography`)
+
+## License
+
+MIT License

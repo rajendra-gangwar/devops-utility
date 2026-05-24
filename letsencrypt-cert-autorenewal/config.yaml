@@ -7,10 +7,12 @@
 # Global settings
 settings:
   # Days before expiration to trigger renewal (default: 10)
-  expiration_threshold_days: 90
+  expiration_threshold_days: 10
 
-  # Email address for Let's Encrypt registration/notifications
-  letsencrypt_email: ""
+  # Email address for Let's Encrypt registration/notifications (optional)
+  # If empty or not provided, registers without email (--register-unsafely-without-email)
+  # Recommended to set for important expiry/renewal notifications
+  letsencrypt_email: "devops@example.com"
 
   # Continue processing other certificates if one fails
   continue_on_error: true
@@ -43,39 +45,65 @@ dns_providers:
   route53:
     # Map AWS account IDs to their hosted zones and IAM roles
     accounts:
-      "443052110792":
+      "123456789012":
         hosted_zones:
-          - "dev.docscience.ai"
+          - "example.com"
+          - "example.org"
         # IAM role to assume for this account (for cross-account access)
-        role_arn: "arn:aws:iam::443052110792:role/github-action-fed-role"
-        
+        role_arn: "arn:aws:iam::123456789012:role/CertbotRoute53Role"
+        # region: "eu-west-1"  # Optional - defaults to eu-west-1 (can override via --aws-region or AWS_DEFAULT_REGION)
+
+      "987654321098":
+        hosted_zones:
+          - "another-domain.com"
+        role_arn: "arn:aws:iam::987654321098:role/CertbotRoute53Role"
+        # region: "eu-west-1"  # Optional - defaults to eu-west-1
+
   # Azure DNS configuration
   # Authentication: Uses DefaultAzureCredential (env vars or managed identity)
+  # Each zone specifies its own resource group
   azure:
     subscriptions:
-      "62f1396c-d8b7-4b8c-bf04-d5013daae733":
+      "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee":
         zones:
-          - zone: "docsciencepro.nexyom.com"
-            resource_group: "docsciencepro-infrastructure-rg"
-          - zone: "pulse.nexyom.com"
-            resource_group: "docsciencepro-infrastructure-rg"
+          - zone: "contoso.com"
+            resource_group: "dns-rg-contoso"
+          - zone: "fabrikam.com"
+            resource_group: "dns-rg-fabrikam"
 
 # Azure Key Vaults to scan for expiring certificates
-# All certificates in each vault will be checked automatically
 # DNS provider is auto-detected by matching certificate domains to dns_providers zones
+#
+# Certificate Selection Rules:
+#   1. ignore_certificates: ALWAYS takes precedence - these are NEVER processed
+#   2. include_certificates empty/missing: Process ALL certificates (minus ignored)
+#   3. include_certificates specified: ONLY process these certificates (minus ignored)
+#
 vaults:
-  # Infra Certificate Key Vault
-  - name: "certificate-kv001"
-    url: "https://certificate-kv001.vault.azure.net/"
-    include_certificates: []
-    # Certificates to skip (e.g., manually managed, imported, non-LE)
+  # Production Key Vault - explicit whitelist mode
+  - name: "prod-keyvault"
+    url: "https://prod-keyvault.vault.azure.net/"
+    # Only process these specific certificates (whitelist mode)
+    include_certificates:
+      - "api-prod-cert"
+      - "frontend-prod-cert"
+    # These are ALWAYS skipped, even if in include_certificates
+    ignore_certificates:
+      - "legacy-cert"
+      - "imported-cert"
+
+  # Staging Key Vault - process all certificates (default behavior)
+  - name: "staging-keyvault"
+    url: "https://staging-keyvault.vault.azure.net/"
+    # include_certificates not specified = process all certs in vault
     ignore_certificates: []
 
-  - name: "prd-docsciencepro-vault"
-    url: "https://prd-docsciencepro-vault.vault.azure.net/"
-    include_certificates: []
-    # Certificates to skip (e.g., manually managed, imported, non-LE)
-    ignore_certificates: []
+  # Another vault example - process all except ignored
+  - name: "azure-keyvault"
+    url: "https://azure-keyvault.vault.azure.net/"
+    include_certificates: []  # Empty list = process all (same as not specified)
+    ignore_certificates:
+      - "manual-cert"
 
 # Notification Configuration
 # ==========================
@@ -103,7 +131,7 @@ notifications:
 
   # Microsoft Teams notifications via incoming webhook
   teams:
-    enabled: true
+    enabled: false
     # Webhook URL is set via TEAMS_WEBHOOK_URL environment variable
     # Create webhook via: Teams Channel > Connectors > Incoming Webhook
 
