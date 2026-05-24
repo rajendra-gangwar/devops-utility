@@ -88,6 +88,9 @@ vaults:
     ignore_certificates:
       - "pulse-nexyom"
       - "docscience-pro-crt"
+      - "dev-app"
+      - "demo-dev-ds"
+      - "demo-cert"
 
 
 # Notification Configuration
