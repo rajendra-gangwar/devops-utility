@@ -93,6 +93,16 @@ class CertificateRecord:
         return self.vault_name == other.vault_name and self.cert_name == other.cert_name
 
 
+@dataclass
+class ExpiringAlertRecord:
+    """Expiring certificate that is not eligible for automated renewal."""
+    vault_name: str
+    cert_name: str
+    san_list: List[str]
+    expiry_date: Optional[datetime]
+    reason: str
+
+
 def get_pfx_password(args_password: Optional[str] = None) -> Optional[str]:
     """
     Get PFX password from command-line argument, environment variable, or default to None.
@@ -848,6 +858,105 @@ def _send_certificate_notification(
     notification_manager.notify(context)
 
 
+def collect_expiring_non_renewable_certificates(
+    config: Config,
+    threshold_days: int,
+) -> List[ExpiringAlertRecord]:
+    """
+    Collect expiring certificates that are not candidates for auto-renewal.
+
+    Includes certificates that are:
+    - In ignore_certificates
+    - Excluded by include_certificates
+    - Selected but not issued by Let's Encrypt
+    """
+    logger = get_logger()
+    alerts: List[ExpiringAlertRecord] = []
+
+    for vault_config in config.vaults:
+        try:
+            kv_client = KeyVaultClient(vault_config.url)
+            all_certificates = kv_client.list_certificates()
+            cert_map = {cert.name: cert for cert in all_certificates}
+
+            selection = select_certificates(
+                all_certificates=all_certificates,
+                include_list=vault_config.include_certificates,
+                ignore_list=vault_config.ignore_certificates,
+            )
+
+            for ignored_name in selection.ignored:
+                cert_info = cert_map.get(ignored_name)
+                if cert_info and is_expiring_soon(cert_info.expires_on, threshold_days):
+                    alerts.append(ExpiringAlertRecord(
+                        vault_name=vault_config.name,
+                        cert_name=ignored_name,
+                        san_list=cert_info.domains,
+                        expiry_date=cert_info.expires_on,
+                        reason="Certificate is in ignore_certificates",
+                    ))
+
+            for excluded_name in selection.excluded:
+                cert_info = cert_map.get(excluded_name)
+                if cert_info and is_expiring_soon(cert_info.expires_on, threshold_days):
+                    alerts.append(ExpiringAlertRecord(
+                        vault_name=vault_config.name,
+                        cert_name=excluded_name,
+                        san_list=cert_info.domains,
+                        expiry_date=cert_info.expires_on,
+                        reason="Certificate is excluded by include_certificates",
+                    ))
+
+            for cert_info in selection.selected:
+                if (
+                    is_expiring_soon(cert_info.expires_on, threshold_days)
+                    and not is_letsencrypt_issuer(cert_info.issuer)
+                ):
+                    alerts.append(ExpiringAlertRecord(
+                        vault_name=vault_config.name,
+                        cert_name=cert_info.name,
+                        san_list=cert_info.domains,
+                        expiry_date=cert_info.expires_on,
+                        reason=f"Not a Let's Encrypt certificate (issuer: {cert_info.issuer})",
+                    ))
+
+        except Exception as e:
+            logger.warning(
+                f"Failed to evaluate non-renewable expiring certificates in {vault_config.name}: {e}"
+            )
+
+    return alerts
+
+
+def send_expiring_non_renewable_notifications(
+    notification_manager: Optional[NotificationManager],
+    alerts: List[ExpiringAlertRecord],
+) -> None:
+    """Send notification alerts for expiring certificates that were not renewed."""
+    logger = get_logger()
+
+    if not notification_manager or not notification_manager.is_enabled() or not alerts:
+        return
+
+    logger.warning(
+        f"Sending alerts for {len(alerts)} expiring certificate(s) that were not renewed"
+    )
+
+    for alert in alerts:
+        _send_certificate_notification(
+            notification_manager=notification_manager,
+            vault_name=alert.vault_name,
+            cert_name=alert.cert_name,
+            domains=alert.san_list,
+            expiry_date=alert.expiry_date,
+            status="FAILED",
+            failure_reason=(
+                "Expiring certificate was not renewed automatically. "
+                f"Reason: {alert.reason}"
+            ),
+        )
+
+
 def process_certificate(
     kv_client: KeyVaultClient,
     cert_info: CertificateInfo,
@@ -888,6 +997,26 @@ def process_certificate(
             f"  [{cert_name}] Skipping - not Let's Encrypt "
             f"(issuer: {cert_info.issuer})"
         )
+
+        # Alert when certificate is expiring but ineligible for automated renewal
+        if (
+            notification_manager
+            and notification_manager.is_enabled()
+            and is_expiring_soon(cert_info.expires_on, config.settings.expiration_threshold_days)
+        ):
+            _send_certificate_notification(
+                notification_manager=notification_manager,
+                vault_name=vault_name,
+                cert_name=cert_name,
+                domains=cert_info.domains,
+                expiry_date=cert_info.expires_on,
+                status="FAILED",
+                failure_reason=(
+                    "Expiring certificate was not renewed automatically. "
+                    f"Reason: Not a Let's Encrypt certificate (issuer: {cert_info.issuer})"
+                ),
+            )
+
         return RenewalResult(
             vault_name=vault_name,
             certificate_name=cert_name,
@@ -1700,6 +1829,12 @@ def main() -> int:
             # Automatic mode - use inventory-based processing with duplicate detection
             logger.info(f"\nScanning {len(config.vaults)} vault(s) for certificates...")
 
+            # Collect expiring certificates that are not eligible for renewal
+            expiring_non_renewable_alerts = collect_expiring_non_renewable_certificates(
+                config=config,
+                threshold_days=config.settings.expiration_threshold_days,
+            )
+
             # Phase 1: Build global certificate inventory
             inventory = build_certificate_inventory(
                 config=config,
@@ -1784,6 +1919,12 @@ def main() -> int:
             logger.info(f"  Groups renewed: {groups_renewed}")
             logger.info(f"  Certificates updated: {summary.total_renewed}")
             logger.info(f"  Vaults affected: {len(vault_summaries)}")
+
+            # Send notifications for expiring certificates that were not renewed
+            send_expiring_non_renewable_notifications(
+                notification_manager=notification_manager,
+                alerts=expiring_non_renewable_alerts,
+            )
 
         else:
             # Manual mode - process single certificate
