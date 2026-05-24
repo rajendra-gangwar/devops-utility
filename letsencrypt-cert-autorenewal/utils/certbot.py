@@ -569,7 +569,7 @@ def run_certbot_renewal(
             aws_env = _setup_aws_credentials(dns_zone_info)
             env_vars.update(aws_env)
             propagation_seconds = dns_validation_timeout if dns_validation_timeout is not None else 60
-            cmd.extend(["--dns-route53", f"--dns-route53-propagation-seconds={propagation_seconds}"])
+            cmd.extend(["--dns-route53", "--dns-route53-propagation-seconds", str(propagation_seconds)])
 
         elif dns_provider == "azure":
             logger.info("Using Azure DNS for DNS validation")
@@ -579,7 +579,7 @@ def run_certbot_renewal(
             cmd.extend([
                 "--authenticator", "dns-azure",
                 "--dns-azure-config", azure_creds_file,
-                f"--dns-azure-propagation-seconds={propagation_seconds}",
+                "--dns-azure-propagation-seconds", str(propagation_seconds),
             ])
 
         elif dns_provider == "manual":
