@@ -568,8 +568,9 @@ def run_certbot_renewal(
             logger.info("Using Route53 for DNS validation")
             aws_env = _setup_aws_credentials(dns_zone_info)
             env_vars.update(aws_env)
-            propagation_seconds = dns_validation_timeout if dns_validation_timeout is not None else 60
-            cmd.extend(["--dns-route53", "--dns-route53-propagation-seconds", str(propagation_seconds)])
+            # Some certbot-dns-route53 versions do not support a propagation
+            # seconds flag; Route53 flow works without it.
+            cmd.extend(["--dns-route53"])
 
         elif dns_provider == "azure":
             logger.info("Using Azure DNS for DNS validation")
