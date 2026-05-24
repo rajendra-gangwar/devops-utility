@@ -81,29 +81,13 @@ dns_providers:
 #
 vaults:
   # Production Key Vault - explicit whitelist mode
-  - name: "prod-keyvault"
-    url: "https://prod-keyvault.vault.azure.net/"
-    # Only process these specific certificates (whitelist mode)
-    include_certificates:
-      - "api-prod-cert"
-      - "frontend-prod-cert"
-    # These are ALWAYS skipped, even if in include_certificates
-    ignore_certificates:
-      - "legacy-cert"
-      - "imported-cert"
-
-  # Staging Key Vault - process all certificates (default behavior)
-  - name: "staging-keyvault"
-    url: "https://staging-keyvault.vault.azure.net/"
-    # include_certificates not specified = process all certs in vault
+  - name: "certificate-kv001"
+    url: "https://certificate-kv001.vault.azure.net/"
+    include_certificates: []
+    # Certificates to skip (e.g., manually managed, imported, non-LE)
     ignore_certificates: []
 
-  # Another vault example - process all except ignored
-  - name: "azure-keyvault"
-    url: "https://azure-keyvault.vault.azure.net/"
-    include_certificates: []  # Empty list = process all (same as not specified)
-    ignore_certificates:
-      - "manual-cert"
+
 
 # Notification Configuration
 # ==========================
@@ -131,7 +115,7 @@ notifications:
 
   # Microsoft Teams notifications via incoming webhook
   teams:
-    enabled: false
+    enabled: true
     # Webhook URL is set via TEAMS_WEBHOOK_URL environment variable
     # Create webhook via: Teams Channel > Connectors > Incoming Webhook
 
