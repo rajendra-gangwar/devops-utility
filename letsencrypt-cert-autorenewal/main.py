@@ -671,14 +671,13 @@ def process_certificate_group(
         dns_zone_info = config.dns_providers.find_zone_for_domain(primary_domain)
 
         if not dns_zone_info:
-            logger.warning(
-                f"  No DNS zone configured for domain '{primary_domain}' - "
-                "falling back to manual DNS validation"
+            raise ValueError(
+                f"No DNS zone configured for domain '{primary_domain}'. "
+                "Add the zone to dns_providers in config.yaml"
             )
-            dns_provider = "manual"
-        else:
-            dns_provider = dns_zone_info["provider"]
-            logger.info(f"  Using {dns_provider} for zone '{dns_zone_info['zone']}'")
+
+        dns_provider = dns_zone_info["provider"]
+        logger.info(f"  Using {dns_provider} for zone '{dns_zone_info['zone']}'")
 
         # Run Certbot renewal ONCE
         logger.info(f"  Running Certbot renewal...")
@@ -930,16 +929,15 @@ def process_certificate(
         dns_zone_info = config.dns_providers.find_zone_for_domain(primary_domain)
 
         if not dns_zone_info:
-            logger.warning(
-                f"  [{cert_name}] No DNS zone configured for domain '{primary_domain}' - "
-                "falling back to manual DNS validation"
+            raise ValueError(
+                f"No DNS zone configured for domain '{primary_domain}'. "
+                "Add the zone to dns_providers in config.yaml"
             )
-            dns_provider = "manual"
-        else:
-            dns_provider = dns_zone_info["provider"]
-            logger.info(
-                f"  [{cert_name}] Using {dns_provider} for zone '{dns_zone_info['zone']}'"
-            )
+
+        dns_provider = dns_zone_info["provider"]
+        logger.info(
+            f"  [{cert_name}] Using {dns_provider} for zone '{dns_zone_info['zone']}'"
+        )
 
         # Run Certbot renewal
         logger.info(f"  [{cert_name}] Running Certbot renewal...")
