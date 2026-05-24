@@ -9,6 +9,8 @@ import os
 import subprocess
 import tempfile
 import shutil
+import threading
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional, Any
@@ -367,9 +369,10 @@ def _write_manual_auth_hook(poll_timeout: int) -> str:
     """
     Write a temporary certbot manual-auth-hook script.
 
-    The hook prints the required DNS TXT record and polls DNS until the
-    record propagates, so certbot can run non-interactively even when DNS
-    must be added by hand.
+    The hook writes the DNS TXT challenge to a well-known file (path passed
+    via DNS_CHALLENGE_FILE env var) so the parent Python process can log it
+    via the Python logger (visible in CI).  It then polls DNS until the record
+    propagates before returning, so certbot can run fully non-interactively.
 
     Returns:
         Path to the executable hook script.
@@ -383,19 +386,15 @@ import subprocess
 
 domain = os.environ.get("CERTBOT_DOMAIN", "")
 validation = os.environ.get("CERTBOT_VALIDATION", "")
+challenge_file = os.environ.get("DNS_CHALLENGE_FILE", "")
 record_name = f"_acme-challenge.{{domain}}"
 timeout = {poll_timeout}
 
-print(flush=True)
-print("=" * 60, flush=True)
-print("MANUAL DNS CHALLENGE REQUIRED", flush=True)
-print("=" * 60, flush=True)
-print(f"Add the following DNS TXT record:", flush=True)
-print(f"  Name:  {{record_name}}", flush=True)
-print(f"  Value: {{validation}}", flush=True)
-print("=" * 60, flush=True)
-print(f"Waiting up to {{timeout}}s for DNS propagation...", flush=True)
-sys.stdout.flush()
+# Write challenge info to the shared file so the parent process can log it.
+if challenge_file:
+    with open(challenge_file, "w") as _f:
+        _f.write(f"{{record_name}}|{{validation}}")
+        _f.flush()
 
 start = time.time()
 while time.time() - start < timeout:
@@ -405,13 +404,12 @@ while time.time() - start < timeout:
             capture_output=True, text=True, timeout=10,
         )
         if validation in result.stdout:
-            print(f"DNS record verified after {{int(time.time() - start)}}s.", flush=True)
             sys.exit(0)
     except Exception:
         pass
     time.sleep(15)
 
-print(f"Timeout reached after {{timeout}}s - proceeding anyway.", flush=True)
+# Timeout — exit 0 to let certbot attempt validation anyway.
 sys.exit(0)
 """
     fd, hook_path = tempfile.mkstemp(suffix=".py", prefix="certbot-manual-hook-")
@@ -437,6 +435,34 @@ def _write_manual_cleanup_hook() -> str:
         os.close(fd)
         raise
     return hook_path
+
+
+def _monitor_challenge_file(challenge_file: str, stop_event: threading.Event) -> None:
+    """
+    Background thread: watch *challenge_file* and log DNS challenge details
+    via the Python logger as soon as the hook writes them.
+    """
+    logger = get_logger()
+    logged = False
+    while not stop_event.is_set():
+        if not logged and os.path.exists(challenge_file):
+            try:
+                content = open(challenge_file).read().strip()
+                if content and "|" in content:
+                    record_name, value = content.split("|", 1)
+                    logger.info("")
+                    logger.info("=" * 60)
+                    logger.info("MANUAL DNS CHALLENGE REQUIRED")
+                    logger.info("=" * 60)
+                    logger.info("Add the following DNS TXT record:")
+                    logger.info(f"  Name:  {record_name}")
+                    logger.info(f"  Value: {value}")
+                    logger.info("=" * 60)
+                    logger.info("Waiting for DNS propagation (script will continue automatically)...")
+                    logged = True
+            except Exception:
+                pass
+        time.sleep(1)
 
 
 def run_certbot_renewal(
@@ -533,6 +559,9 @@ def run_certbot_renewal(
     env_vars = os.environ.copy()
     azure_creds_file = None
     manual_hook_file = None
+    challenge_file = None
+    monitor_stop = None
+    monitor_thread = None
 
     try:
         if dns_provider == "route53":
@@ -556,10 +585,27 @@ def run_certbot_renewal(
         elif dns_provider == "manual":
             poll_timeout = dns_validation_timeout if dns_validation_timeout is not None else 300
             logger.info("No DNS zone configured - using manual DNS validation")
-            logger.info("  A DNS TXT record will be printed to the log.")
-            logger.info(f"  Add the record to your DNS provider; the script will poll for up to {poll_timeout}s.")
+            logger.info("  DNS challenge details will be logged below once certbot generates them.")
+            logger.info(f"  Add the TXT record to your DNS provider; the script will poll for up to {poll_timeout}s.")
+
+            # Temp file: hook writes challenge info here; monitor thread reads and logs it
+            _fd, challenge_file = tempfile.mkstemp(suffix=".txt", prefix="dns-challenge-")
+            os.close(_fd)
+            os.unlink(challenge_file)  # Remove so the hook's write signals "ready"
+
             manual_hook_file = _write_manual_auth_hook(poll_timeout)
             cleanup_hook_file = _write_manual_cleanup_hook()
+            env_vars["DNS_CHALLENGE_FILE"] = challenge_file
+
+            # Start monitor thread to log challenge details as soon as hook writes them
+            monitor_stop = threading.Event()
+            monitor_thread = threading.Thread(
+                target=_monitor_challenge_file,
+                args=(challenge_file, monitor_stop),
+                daemon=True,
+            )
+            monitor_thread.start()
+
             # Re-add --non-interactive now that we use a hook (no TTY needed)
             cmd.insert(2, "--non-interactive")
             cmd.extend([
@@ -611,12 +657,15 @@ def run_certbot_renewal(
         }
 
     finally:
-        # Cleanup Azure credentials file
-        if azure_creds_file and os.path.exists(azure_creds_file):
-            os.unlink(azure_creds_file)
-        # Cleanup manual auth hook script
-        if manual_hook_file and os.path.exists(manual_hook_file):
-            os.unlink(manual_hook_file)
+        # Stop the monitor thread for manual mode
+        if monitor_stop is not None:
+            monitor_stop.set()
+        if monitor_thread is not None:
+            monitor_thread.join(timeout=2)
+        # Cleanup temp files
+        for path in [azure_creds_file, manual_hook_file, challenge_file]:
+            if path and os.path.exists(path):
+                os.unlink(path)
 
 
 def run_certbot_create(
