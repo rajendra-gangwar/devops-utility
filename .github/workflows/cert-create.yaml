@@ -69,7 +69,7 @@ jobs:
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ inputs.subscription }}
+          allow-no-subscriptions: true
           environment: azurecloud
           
       - name: Setup Python
