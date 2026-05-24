@@ -45,31 +45,31 @@ dns_providers:
   route53:
     # Map AWS account IDs to their hosted zones and IAM roles
     accounts:
-      "123456789012":
-        hosted_zones:
-          - "example.com"
-          - "example.org"
-        # IAM role to assume for this account (for cross-account access)
-        role_arn: "arn:aws:iam::123456789012:role/CertbotRoute53Role"
-        # region: "eu-west-1"  # Optional - defaults to eu-west-1 (can override via --aws-region or AWS_DEFAULT_REGION)
+      # "123456789012":
+      #   hosted_zones:
+      #     - "example.com"
+      #     - "example.org"
+      #   # IAM role to assume for this account (for cross-account access)
+      #   role_arn: "arn:aws:iam::123456789012:role/CertbotRoute53Role"
+      #   # region: "eu-west-1"  # Optional - defaults to eu-west-1 (can override via --aws-region or AWS_DEFAULT_REGION)
 
       "987654321098":
         hosted_zones:
-          - "another-domain.com"
-        role_arn: "arn:aws:iam::987654321098:role/CertbotRoute53Role"
+          - "dev.docscience.ai"
+        role_arn: "arn:aws:iam::926630426161:role/CertbotRoute53Role"
         # region: "eu-west-1"  # Optional - defaults to eu-west-1
 
   # Azure DNS configuration
   # Authentication: Uses DefaultAzureCredential (env vars or managed identity)
   # Each zone specifies its own resource group
-  azure:
-    subscriptions:
-      "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee":
-        zones:
-          - zone: "contoso.com"
-            resource_group: "dns-rg-contoso"
-          - zone: "fabrikam.com"
-            resource_group: "dns-rg-fabrikam"
+  azure: {}
+    # subscriptions:
+    #   "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee":
+    #     zones:
+    #       - zone: "contoso.com"
+    #         resource_group: "dns-rg-contoso"
+    #       - zone: "fabrikam.com"
+    #         resource_group: "dns-rg-fabrikam"
 
 # Azure Key Vaults to scan for expiring certificates
 # DNS provider is auto-detected by matching certificate domains to dns_providers zones
