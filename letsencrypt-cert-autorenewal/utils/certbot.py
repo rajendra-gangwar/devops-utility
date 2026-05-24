@@ -418,13 +418,18 @@ def run_certbot_renewal(
     # Build base command
     cmd = [
         certbot_path, "certonly",
-        "--non-interactive",
         "--agree-tos",
         "--server", acme_server,
         "--work-dir", str(work_dir),
         "--logs-dir", str(logs_dir),
         "--config-dir", str(config_dir),
     ]
+
+    # Non-interactive flag is added for automated providers; manual mode omits it
+    # so certbot can prompt the user to place DNS TXT records.
+    is_manual = dns_provider == "manual"
+    if not is_manual:
+        cmd.insert(2, "--non-interactive")
 
     # Add email or register without email
     if email and email.strip():
@@ -470,25 +475,45 @@ def run_certbot_renewal(
                 "--dns-azure-config", azure_creds_file,
                 f"--dns-azure-propagation-seconds={propagation_seconds}",
             ])
+
+        elif dns_provider == "manual":
+            logger.info("No DNS zone configured - using manual DNS validation")
+            logger.info("  Certbot will print a DNS TXT record for each domain.")
+            logger.info("  Add the record(s) to your DNS provider, then press Enter to continue.")
+            cmd.extend([
+                "--manual",
+                "--preferred-challenges", "dns",
+                "--manual-public-ip-logging-ok",
+            ])
+
         else:
             raise CertbotError(f"Unknown DNS provider: {dns_provider}")
 
         # Run Certbot
         logger.debug(f"Running: {' '.join(cmd)}")
 
-        result = subprocess.run(
-            cmd,
-            env=env_vars,
-            capture_output=True,
-            text=True,
-            timeout=max(dns_validation_timeout * 2, 300) if dns_validation_timeout is not None else 300,
-        )
+        if is_manual:
+            # Interactive mode: inherit stdin/stdout/stderr so the user can
+            # see the DNS challenge prompt and press Enter to continue.
+            result = subprocess.run(cmd, env=env_vars)
+        else:
+            result = subprocess.run(
+                cmd,
+                env=env_vars,
+                capture_output=True,
+                text=True,
+                timeout=max(dns_validation_timeout * 2, 300) if dns_validation_timeout is not None else 300,
+            )
 
         if result.returncode != 0:
-            logger.error(f"Certbot stderr: {result.stderr}")
-            raise CertbotError(f"Certbot failed: {result.stderr}")
+            if not is_manual:
+                logger.error(f"Certbot stderr: {result.stderr}")
+                raise CertbotError(f"Certbot failed: {result.stderr}")
+            else:
+                raise CertbotError(f"Certbot failed with exit code {result.returncode}")
 
-        logger.debug(f"Certbot stdout: {result.stdout}")
+        if not is_manual:
+            logger.debug(f"Certbot stdout: {result.stdout}")
 
         # Find certificate files
         primary_domain = domains[0].replace("*.", "")
