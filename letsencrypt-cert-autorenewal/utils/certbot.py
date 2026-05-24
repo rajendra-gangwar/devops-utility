@@ -483,7 +483,6 @@ def run_certbot_renewal(
             cmd.extend([
                 "--manual",
                 "--preferred-challenges", "dns",
-                "--manual-public-ip-logging-ok",
             ])
 
         else:
