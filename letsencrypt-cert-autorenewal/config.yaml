@@ -85,8 +85,9 @@ vaults:
     url: "https://certificate-kv001.vault.azure.net/"
     include_certificates: []
     # Certificates to skip (e.g., manually managed, imported, non-LE)
-    ignore_certificates: []
-
+    ignore_certificates:
+      - "pulse-nexyom"
+      - "docscience-pro-crt"
 
 
 # Notification Configuration
