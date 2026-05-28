@@ -348,9 +348,14 @@ class TeamsWebhookNotifier(NotificationSender):
                 timeout=30
             )
 
-            # Teams webhook returns 200 with "1" on success
-            if response.status_code == 200:
-                self.logger.info(f"Teams notification sent for {context.certificate_name}")
+            # Legacy Teams incoming webhooks often return 200 (sometimes with body "1").
+            # Power Automate/workflow endpoints commonly return 202 Accepted.
+            # Treat any 2xx response as successful delivery acceptance.
+            if 200 <= response.status_code < 300:
+                self.logger.info(
+                    f"Teams notification accepted for {context.certificate_name} "
+                    f"(HTTP {response.status_code})"
+                )
                 return True
             else:
                 self.logger.error(
