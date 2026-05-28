@@ -91,6 +91,7 @@ vaults:
       - "dev-app"
       - "demo-dev-ds"
       - "demo-cert"
+      - "sbx1-ds"
 
 
 # Notification Configuration
