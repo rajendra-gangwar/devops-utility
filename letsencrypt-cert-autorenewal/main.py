@@ -839,8 +839,8 @@ def _send_certificate_notification(
         cert_name: Name of the certificate
         domains: List of domains (first is CN, rest are SANs)
         expiry_date: Certificate expiry date
-        status: Notification status ("SUCCESS" or "FAILED")
-        failure_reason: Reason for failure (if status is FAILED)
+        status: Notification status ("SUCCESS", "FAILED", or "INFO")
+        failure_reason: Optional details when status indicates an issue
     """
     # Extract CN from domains list
     common_name = domains[0] if domains else "Unknown"
@@ -938,8 +938,8 @@ def send_expiring_non_renewable_notifications(
     if not notification_manager or not notification_manager.is_enabled() or not alerts:
         return
 
-    logger.warning(
-        f"Sending alerts for {len(alerts)} expiring certificate(s) that were not renewed"
+    logger.info(
+        f"Sending informational alerts for {len(alerts)} expiring certificate(s) that were not renewed"
     )
 
     for alert in alerts:
@@ -949,7 +949,7 @@ def send_expiring_non_renewable_notifications(
             cert_name=alert.cert_name,
             domains=alert.san_list,
             expiry_date=alert.expiry_date,
-            status="FAILED",
+            status="INFO",
             failure_reason=(
                 "Expiring certificate was not renewed automatically. "
                 f"Reason: {alert.reason}"
@@ -1010,7 +1010,7 @@ def process_certificate(
                 cert_name=cert_name,
                 domains=cert_info.domains,
                 expiry_date=cert_info.expires_on,
-                status="FAILED",
+                status="INFO",
                 failure_reason=(
                     "Expiring certificate was not renewed automatically. "
                     f"Reason: Not a Let's Encrypt certificate (issuer: {cert_info.issuer})"

@@ -30,7 +30,7 @@ class NotificationContext:
     common_name: str
     san_list: List[str]
     expiry_date: Optional[datetime]
-    status: str  # "SUCCESS" or "FAILED"
+    status: str  # "SUCCESS", "FAILED", or "INFO"
     failure_reason: Optional[str] = None
 
 
@@ -132,6 +132,12 @@ class SendGridNotifier(NotificationSender):
             header_bg_color = "#28a745"
             status_bg_color = "#d4edda"
             status_text_color = "#155724"
+        elif context.status == "INFO":
+            status_emoji = "&#x2139;&#xFE0F;"  # Information symbol
+            border_color = "#17a2b8"
+            header_bg_color = "#17a2b8"
+            status_bg_color = "#d1ecf1"
+            status_text_color = "#0c5460"
         else:
             status_emoji = "&#x274C;"  # Red X
             border_color = "#dc3545"
@@ -290,8 +296,15 @@ class TeamsWebhookNotifier(NotificationSender):
         # Format values
         expiry_str = context.expiry_date.strftime("%Y-%m-%d %H:%M UTC") if context.expiry_date else "N/A"
         san_str = ", ".join(context.san_list) if context.san_list else "N/A"
-        theme_color = "28a745" if context.status == "SUCCESS" else "dc3545"
-        status_emoji = "\u2705" if context.status == "SUCCESS" else "\u274C"  # Checkmark or X
+        if context.status == "SUCCESS":
+            theme_color = "28a745"
+            status_emoji = "\u2705"  # Checkmark
+        elif context.status == "INFO":
+            theme_color = "17a2b8"
+            status_emoji = "\u2139\ufe0f"  # Information symbol
+        else:
+            theme_color = "dc3545"
+            status_emoji = "\u274C"  # X
         failure_reason = context.failure_reason or "N/A"
 
         # Replace in JSON structure
