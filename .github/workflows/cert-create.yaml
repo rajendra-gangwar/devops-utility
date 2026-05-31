@@ -38,8 +38,11 @@ on:
       sync_duplicates:
         description: 'Renew mode: update all certificates with identical SANs across configured vaults'
         required: false
-        default: false
-        type: boolean
+        default: 'false'
+        type: choice
+        options:
+          - 'false'
+          - 'true'
       key_type:
         description: 'Key type: rsa or ecdsa (default: from config.yaml)'
         required: false
