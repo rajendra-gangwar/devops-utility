@@ -1,0 +1,161 @@
+name: Create Certificate (Manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: 'Action type: create new certificate or renew/update existing certificate'
+        required: true
+        default: create
+        type: choice
+        options:
+          - create
+          - renew
+      san:
+        description: 'Comma-separated list of domains (e.g., example.com,www.example.com)'
+        required: false
+        default: ''
+        type: string
+      vault_url:
+        description: 'Key Vault URL (e.g., https://my-vault.vault.azure.net/)'
+        required: false
+        default: ''
+        type: string
+      subscription:
+        description: 'Azure Subscription ID for the Key Vault'
+        required: false
+        default: ''
+        type: string
+      cert_name:
+        description: 'Certificate name in Key Vault'
+        required: true
+        type: string
+      vault_name:
+        description: 'Renew mode: Key Vault name (required for renew)'
+        required: false
+        default: ''
+        type: string
+      sync_duplicates:
+        description: 'Renew mode: update all certificates with identical SANs across configured vaults'
+        required: false
+        default: 'false'
+        type: choice
+        options:
+          - 'false'
+          - 'true'
+      key_type:
+        description: 'Key type: rsa or ecdsa (default: from config.yaml)'
+        required: false
+        default: ''
+        type: choice
+        options:
+          - ''
+          - rsa
+          - ecdsa
+      rsa_key_size:
+        description: 'RSA key size: 2048, 3072, or 4096 (when key_type is rsa)'
+        required: false
+        default: ''
+        type: choice
+        options:
+          - ''
+          - '2048'
+          - '3072'
+          - '4096'
+      elliptic_curve:
+        description: 'ECDSA curve: secp256r1 or secp384r1 (when key_type is ecdsa)'
+        required: false
+        default: ''
+        type: choice
+        options:
+          - ''
+          - secp256r1
+          - secp384r1
+      dns_validation_timeout:
+        description: 'Manual DNS validation timeout in seconds (used when DNS zone mapping is missing)'
+        required: false
+        default: '900'
+        type: string
+
+permissions:
+  id-token: write    # Required for OIDC (both AWS and Azure)
+  contents: read
+
+jobs:
+  Manual-Certificate:
+    runs-on: ubuntu-latest
+    environment: deploy
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Azure Login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          allow-no-subscriptions: true
+          environment: azurecloud
+          
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        working-directory: letsencrypt-cert-autorenewal
+        run: |
+          sudo apt-get update
+          pip install -r requirements.txt
+          
+      - name: Create or renew certificate
+        working-directory: letsencrypt-cert-autorenewal
+        env:
+          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          PFX_PASSWORD: ${{ secrets.PFX_PASSWORD }}
+          TEAMS_WEBHOOK_URL: ${{ secrets.TEAMS_WEBHOOK_URL }}
+        run: |
+          # Build base command based on selected action
+          if [ "${{ inputs.action }}" = "create" ]; then
+            if [ -z "${{ inputs.san }}" ] || [ -z "${{ inputs.vault_url }}" ] || [ -z "${{ inputs.subscription }}" ]; then
+              echo "Create action requires san, vault_url, and subscription inputs"
+              exit 1
+            fi
+
+            CMD="python main.py --use-staging --task create \
+              --san \"${{ inputs.san }}\" \
+              --vault-url \"${{ inputs.vault_url }}\" \
+              --subscription \"${{ inputs.subscription }}\" \
+              --cert-name \"${{ inputs.cert_name }}\" \
+              --verbose"
+          else
+            if [ -z "${{ inputs.vault_name }}" ]; then
+              echo "Renew action requires vault_name input"
+              exit 1
+            fi
+
+            CMD="python main.py --use-staging --vault-name \"${{ inputs.vault_name }}\" --certificate-name \"${{ inputs.cert_name }}\" --verbose"
+
+            if [ "${{ inputs.sync_duplicates }}" = "true" ]; then
+              CMD="$CMD --sync-duplicates"
+            fi
+          fi
+
+          # Add create-only key generation options if specified
+          if [ "${{ inputs.action }}" = "create" ]; then
+            if [ -n "${{ inputs.key_type }}" ]; then
+              CMD="$CMD --key-type ${{ inputs.key_type }}"
+            fi
+            if [ -n "${{ inputs.rsa_key_size }}" ]; then
+              CMD="$CMD --rsa-key-size ${{ inputs.rsa_key_size }}"
+            fi
+            if [ -n "${{ inputs.elliptic_curve }}" ]; then
+              CMD="$CMD --elliptic-curve ${{ inputs.elliptic_curve }}"
+            fi
+            if [ -n "${{ inputs.dns_validation_timeout }}" ]; then
+              CMD="$CMD --dns-validation-timeout ${{ inputs.dns_validation_timeout }}"
+            fi
+          fi
+
+          # Execute command
+          eval $CMD

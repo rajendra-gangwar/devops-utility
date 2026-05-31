@@ -103,6 +103,16 @@ class ExpiringAlertRecord:
     reason: str
 
 
+@dataclass
+class DuplicateSyncTarget:
+    """Target certificate for duplicate SAN sync uploads."""
+    vault_name: str
+    vault_url: str
+    cert_name: str
+    domains: List[str]
+    expiry_date: Optional[datetime] = None
+
+
 def get_pfx_password(args_password: Optional[str] = None) -> Optional[str]:
     """
     Get PFX password from command-line argument, environment variable, or default to None.
@@ -477,12 +487,13 @@ Examples:
             parser.error("Manual mode requires --certificate-name")
 
     if args.sync_duplicates:
-        if args.task == "create":
-            parser.error("--sync-duplicates is only supported for manual renewal mode")
         if args.auto:
             parser.error("--sync-duplicates cannot be used with --auto")
-        if not args.vault_name:
-            parser.error("--sync-duplicates requires manual mode (--vault-name and --certificate-name)")
+        if args.task != "create" and not args.vault_name:
+            parser.error(
+                "--sync-duplicates requires either create mode (--task create) "
+                "or manual mode (--vault-name and --certificate-name)"
+            )
 
     return args
 
@@ -1623,6 +1634,222 @@ def create_certificate(
         )
 
 
+def _discover_duplicate_sync_targets_for_domains(
+    domains: List[str],
+    config: Config,
+    primary_vault_name: str,
+    primary_vault_url: str,
+    primary_cert_name: str,
+) -> List[DuplicateSyncTarget]:
+    """
+    Discover existing certificates across configured vaults with the same SAN signature.
+
+    The primary target (requested vault/cert name) is always included.
+    """
+    logger = get_logger()
+    target_signature = normalize_san_signature(domains)
+
+    targets: Dict[tuple, DuplicateSyncTarget] = {}
+
+    # Always include the primary target from CLI input.
+    primary_key = (primary_vault_name, primary_cert_name)
+    targets[primary_key] = DuplicateSyncTarget(
+        vault_name=primary_vault_name,
+        vault_url=primary_vault_url,
+        cert_name=primary_cert_name,
+        domains=domains,
+        expiry_date=None,
+    )
+
+    for vault_config in config.vaults:
+        try:
+            kv_client = KeyVaultClient(vault_config.url)
+            all_certs = kv_client.list_certificates()
+            for cert in all_certs:
+                cert_signature = normalize_san_signature(cert.domains)
+                if cert_signature == target_signature:
+                    key = (vault_config.name, cert.name)
+                    if key not in targets:
+                        targets[key] = DuplicateSyncTarget(
+                            vault_name=vault_config.name,
+                            vault_url=vault_config.url,
+                            cert_name=cert.name,
+                            domains=cert.domains,
+                            expiry_date=cert.expires_on,
+                        )
+        except Exception as e:
+            logger.warning(f"Failed to scan vault {vault_config.name} for duplicate SAN sync: {e}")
+
+    return list(targets.values())
+
+
+def create_certificate_with_duplicate_sync(
+    domains: List[str],
+    cert_name: str,
+    vault_url: str,
+    subscription_id: str,
+    config: Config,
+    dry_run: bool = False,
+    pfx_password: Optional[str] = None,
+    notification_manager: Optional[NotificationManager] = None,
+    use_staging: bool = False,
+    dns_validation_timeout: Optional[int] = None,
+) -> List[RenewalResult]:
+    """
+    Create a certificate once and upload it to all existing certificates with matching SANs.
+    """
+    logger = get_logger()
+    primary_vault_name = vault_url.split("//")[1].split(".")[0]
+
+    logger.info(f"\nCreating certificate with duplicate SAN sync: {cert_name}")
+    logger.info(f"  Domains: {', '.join(domains)}")
+    logger.info(f"  Primary vault: {primary_vault_name}")
+
+    targets = _discover_duplicate_sync_targets_for_domains(
+        domains=domains,
+        config=config,
+        primary_vault_name=primary_vault_name,
+        primary_vault_url=vault_url,
+        primary_cert_name=cert_name,
+    )
+
+    logger.info(f"  Duplicate sync targets discovered: {len(targets)}")
+    for t in targets:
+        logger.info(f"    - {t.vault_name}/{t.cert_name}")
+
+    if dry_run:
+        logger.info("  DRY RUN - would create certificate and upload to all duplicate SAN targets")
+        return [
+            RenewalResult(
+                vault_name=t.vault_name,
+                certificate_name=t.cert_name,
+                status=RenewalStatus.RENEWED,
+                message="Dry run - would create and upload (duplicate SAN sync)",
+                domains=t.domains,
+            )
+            for t in targets
+        ]
+
+    results: List[RenewalResult] = []
+
+    try:
+        # Find DNS zone info for the primary domain.
+        primary_domain = domains[0]
+        dns_zone_info = config.dns_providers.find_zone_for_domain(primary_domain)
+
+        if not dns_zone_info:
+            logger.warning(
+                f"  No DNS zone configured for domain '{primary_domain}' - "
+                "falling back to manual DNS validation"
+            )
+            dns_provider = "manual"
+        else:
+            dns_provider = dns_zone_info["provider"]
+            logger.info(f"  Using {dns_provider} for zone '{dns_zone_info['zone']}'")
+
+        # Create once.
+        logger.info("  Running Certbot to create certificate...")
+        cert_paths = run_certbot_create(
+            domains=domains,
+            dns_provider=dns_provider,
+            email=config.settings.letsencrypt_email,
+            config=config,
+            dns_zone_info=dns_zone_info,
+            use_staging=use_staging,
+            dns_validation_timeout=dns_validation_timeout,
+        )
+
+        logger.info("  Converting to PFX format...")
+        pfx_data = convert_to_pfx(
+            cert_path=cert_paths["cert"],
+            key_path=cert_paths["privkey"],
+            chain_path=cert_paths["chain"],
+            password=pfx_password,
+        )
+
+        new_expiry_date = get_certificate_expiry(cert_paths["cert"])
+
+        logger.info(f"  Uploading certificate to {len(targets)} target(s)...")
+        for t in targets:
+            try:
+                kv_client = KeyVaultClient(t.vault_url)
+                upload_certificate(
+                    client=kv_client,
+                    cert_name=t.cert_name,
+                    pfx_data=pfx_data,
+                    password=pfx_password,
+                )
+
+                logger.info(f"    - {t.vault_name}/{t.cert_name} SUCCESS")
+
+                if notification_manager and notification_manager.is_enabled():
+                    _send_certificate_notification(
+                        notification_manager=notification_manager,
+                        vault_name=t.vault_name,
+                        cert_name=t.cert_name,
+                        domains=t.domains,
+                        expiry_date=new_expiry_date,
+                        status="SUCCESS",
+                    )
+
+                results.append(RenewalResult(
+                    vault_name=t.vault_name,
+                    certificate_name=t.cert_name,
+                    status=RenewalStatus.RENEWED,
+                    message="Successfully created and synced",
+                    domains=t.domains,
+                ))
+
+            except Exception as upload_error:
+                error_msg = str(upload_error)
+                logger.error(f"    - {t.vault_name}/{t.cert_name} FAILED: {error_msg}")
+
+                if notification_manager and notification_manager.is_enabled():
+                    _send_certificate_notification(
+                        notification_manager=notification_manager,
+                        vault_name=t.vault_name,
+                        cert_name=t.cert_name,
+                        domains=t.domains,
+                        expiry_date=t.expiry_date,
+                        status="FAILED",
+                        failure_reason=f"Upload failed during duplicate SAN sync: {error_msg}",
+                    )
+
+                results.append(RenewalResult(
+                    vault_name=t.vault_name,
+                    certificate_name=t.cert_name,
+                    status=RenewalStatus.FAILED,
+                    message=f"Upload failed during duplicate SAN sync: {error_msg}",
+                    domains=t.domains,
+                ))
+
+    except Exception as e:
+        error_msg = str(e)
+        logger.error(f"  Certificate creation failed before uploads: {error_msg}")
+
+        for t in targets:
+            if notification_manager and notification_manager.is_enabled():
+                _send_certificate_notification(
+                    notification_manager=notification_manager,
+                    vault_name=t.vault_name,
+                    cert_name=t.cert_name,
+                    domains=t.domains,
+                    expiry_date=t.expiry_date,
+                    status="FAILED",
+                    failure_reason=f"Create failed during duplicate SAN sync: {error_msg}",
+                )
+
+            results.append(RenewalResult(
+                vault_name=t.vault_name,
+                certificate_name=t.cert_name,
+                status=RenewalStatus.FAILED,
+                message=f"Create failed during duplicate SAN sync: {error_msg}",
+                domains=t.domains,
+            ))
+
+    return results
+
+
 def print_execution_summary(
     summary: ExecutionSummary,
     output_json: bool = False,
@@ -1829,7 +2056,7 @@ def main() -> int:
 
     # Determine task type for summary
     if args.task == "create":
-        task_type = "create"
+        task_type = "create-sync" if args.sync_duplicates else "create"
     elif args.auto:
         task_type = "renew-auto"
     else:
@@ -1881,34 +2108,81 @@ def main() -> int:
             domains = [d.strip() for d in args.san.split(",")]
             vault_name = args.vault_url.split("//")[1].split(".")[0]
 
-            result = create_certificate(
-                domains=domains,
-                cert_name=args.certificate_name,
-                vault_url=args.vault_url,
-                subscription_id=args.subscription,
-                config=config,
-                dry_run=args.dry_run,
-                pfx_password=pfx_password,
-                notification_manager=notification_manager,
-                use_staging=args.use_staging,
-                dns_validation_timeout=args.dns_validation_timeout,
-            )
+            if args.sync_duplicates:
+                logger.info("Duplicate sync enabled for create mode")
+                results = create_certificate_with_duplicate_sync(
+                    domains=domains,
+                    cert_name=args.certificate_name,
+                    vault_url=args.vault_url,
+                    subscription_id=args.subscription,
+                    config=config,
+                    dry_run=args.dry_run,
+                    pfx_password=pfx_password,
+                    notification_manager=notification_manager,
+                    use_staging=args.use_staging,
+                    dns_validation_timeout=args.dns_validation_timeout,
+                )
 
-            # Create vault summary for create task
-            vault_summary = VaultSummary(
-                name=vault_name,
-                url=args.vault_url,
-                certificates_discovered=1,
-                certificates_selected=1,
-            )
-            vault_summary.results.append(result)
+                vault_summaries: Dict[str, VaultSummary] = {}
+                for result in results:
+                    result_vault_name = result.vault_name
+                    if result_vault_name not in vault_summaries:
+                        vault_url = ""
+                        for vc in config.vaults:
+                            if vc.name == result_vault_name:
+                                vault_url = vc.url
+                                break
+                        if result_vault_name == vault_name:
+                            vault_url = args.vault_url
 
-            if result.status == RenewalStatus.RENEWED:
-                vault_summary.renewed = 1
-            elif result.status == RenewalStatus.FAILED:
-                vault_summary.failed = 1
+                        vault_summaries[result_vault_name] = VaultSummary(
+                            name=result_vault_name,
+                            url=vault_url,
+                            certificates_discovered=1,
+                            certificates_selected=1,
+                        )
 
-            summary.add_vault_summary(vault_summary)
+                    vs = vault_summaries[result_vault_name]
+                    vs.results.append(result)
+                    if result.status == RenewalStatus.RENEWED:
+                        vs.renewed += 1
+                    elif result.status == RenewalStatus.SKIPPED:
+                        vs.skipped += 1
+                    elif result.status == RenewalStatus.FAILED:
+                        vs.failed += 1
+
+                for vs in vault_summaries.values():
+                    summary.add_vault_summary(vs)
+
+            else:
+                result = create_certificate(
+                    domains=domains,
+                    cert_name=args.certificate_name,
+                    vault_url=args.vault_url,
+                    subscription_id=args.subscription,
+                    config=config,
+                    dry_run=args.dry_run,
+                    pfx_password=pfx_password,
+                    notification_manager=notification_manager,
+                    use_staging=args.use_staging,
+                    dns_validation_timeout=args.dns_validation_timeout,
+                )
+
+                # Create vault summary for create task
+                vault_summary = VaultSummary(
+                    name=vault_name,
+                    url=args.vault_url,
+                    certificates_discovered=1,
+                    certificates_selected=1,
+                )
+                vault_summary.results.append(result)
+
+                if result.status == RenewalStatus.RENEWED:
+                    vault_summary.renewed = 1
+                elif result.status == RenewalStatus.FAILED:
+                    vault_summary.failed = 1
+
+                summary.add_vault_summary(vault_summary)
 
         elif args.auto:
             # Automatic mode - use inventory-based processing with duplicate detection

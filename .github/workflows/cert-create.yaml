@@ -128,6 +128,10 @@ jobs:
               --subscription \"${{ inputs.subscription }}\" \
               --cert-name \"${{ inputs.cert_name }}\" \
               --verbose"
+
+            if [ "${{ inputs.sync_duplicates }}" = "true" ]; then
+              CMD="$CMD --sync-duplicates"
+            fi
           else
             if [ -z "${{ inputs.vault_name }}" ]; then
               echo "Renew action requires vault_name input"
