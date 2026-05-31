@@ -4,6 +4,30 @@ on:
   # schedule:
   #   - cron: '0 2 * * *'  # Daily at 2 AM UTC
   workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Run mode: auto (all vaults) or manual (single certificate)'
+        required: true
+        default: auto
+        type: choice
+        options:
+          - auto
+          - manual
+      vault_name:
+        description: 'Manual mode: vault name'
+        required: false
+        default: ''
+        type: string
+      certificate_name:
+        description: 'Manual mode: certificate name'
+        required: false
+        default: ''
+        type: string
+      sync_duplicates:
+        description: 'Manual mode: update all certificates with identical SANs across configured vaults'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   id-token: write    # Required for OIDC (both AWS and Azure)
@@ -43,9 +67,25 @@ jobs:
           AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
           TEAMS_WEBHOOK_URL: ${{ secrets.TEAMS_WEBHOOK_URL }}
         run: |
+          # Build command based on selected mode
+          if [ "${{ inputs.mode }}" = "manual" ]; then
+            if [ -z "${{ inputs.vault_name }}" ] || [ -z "${{ inputs.certificate_name }}" ]; then
+              echo "Manual mode requires both vault_name and certificate_name inputs"
+              exit 1
+            fi
+
+            CMD="python main.py --vault-name \"${{ inputs.vault_name }}\" --certificate-name \"${{ inputs.certificate_name }}\" --use-staging --verbose"
+
+            if [ "${{ inputs.sync_duplicates }}" = "true" ]; then
+              CMD="$CMD --sync-duplicates"
+            fi
+          else
+            CMD="python main.py --auto --use-staging --verbose"
+          fi
+
           # Run the renewal script and capture output
-          python main.py --auto --use-staging --verbose 2>&1 | tee renewal_output.txt
-          EXIT_CODE=${PIPESTATUS[0]}--use-staging 
+          eval "$CMD" 2>&1 | tee renewal_output.txt
+          EXIT_CODE=${PIPESTATUS[0]}
 
           # Extract PIPELINE_STATUS from output
           PIPELINE_STATUS=$(grep "^PIPELINE_STATUS=" renewal_output.txt | cut -d'=' -f2 || echo "UNKNOWN")

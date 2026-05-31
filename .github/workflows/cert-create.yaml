@@ -3,22 +3,43 @@ name: Create Certificate
 on:
   workflow_dispatch:
     inputs:
+      action:
+        description: 'Action type: create new certificate or renew/update existing certificate'
+        required: true
+        default: create
+        type: choice
+        options:
+          - create
+          - renew
       san:
         description: 'Comma-separated list of domains (e.g., example.com,www.example.com)'
-        required: true
+        required: false
+        default: ''
         type: string
       vault_url:
         description: 'Key Vault URL (e.g., https://my-vault.vault.azure.net/)'
-        required: true
+        required: false
+        default: ''
         type: string
       subscription:
         description: 'Azure Subscription ID for the Key Vault'
-        required: true
+        required: false
+        default: ''
         type: string
       cert_name:
         description: 'Certificate name in Key Vault'
         required: true
         type: string
+      vault_name:
+        description: 'Renew mode: Key Vault name (required for renew)'
+        required: false
+        default: ''
+        type: string
+      sync_duplicates:
+        description: 'Renew mode: update all certificates with identical SANs across configured vaults'
+        required: false
+        default: false
+        type: boolean
       key_type:
         description: 'Key type: rsa or ecdsa (default: from config.yaml)'
         required: false
@@ -83,7 +104,7 @@ jobs:
           sudo apt-get update
           pip install -r requirements.txt
           
-      - name: Create certificate
+      - name: Create or renew certificate
         working-directory: letsencrypt-cert-autorenewal
         env:
           AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
@@ -91,26 +112,46 @@ jobs:
           PFX_PASSWORD: ${{ secrets.PFX_PASSWORD }}
           TEAMS_WEBHOOK_URL: ${{ secrets.TEAMS_WEBHOOK_URL }}
         run: |
-          # Build base command
-          CMD="python main.py --use-staging --task create \
-            --san \"${{ inputs.san }}\" \
-            --vault-url \"${{ inputs.vault_url }}\" \
-            --subscription \"${{ inputs.subscription }}\" \
-            --cert-name \"${{ inputs.cert_name }}\" \
-            --verbose"
+          # Build base command based on selected action
+          if [ "${{ inputs.action }}" = "create" ]; then
+            if [ -z "${{ inputs.san }}" ] || [ -z "${{ inputs.vault_url }}" ] || [ -z "${{ inputs.subscription }}" ]; then
+              echo "Create action requires san, vault_url, and subscription inputs"
+              exit 1
+            fi
 
-          # Add key type options if specified
-          if [ -n "${{ inputs.key_type }}" ]; then
-            CMD="$CMD --key-type ${{ inputs.key_type }}"
+            CMD="python main.py --use-staging --task create \
+              --san \"${{ inputs.san }}\" \
+              --vault-url \"${{ inputs.vault_url }}\" \
+              --subscription \"${{ inputs.subscription }}\" \
+              --cert-name \"${{ inputs.cert_name }}\" \
+              --verbose"
+          else
+            if [ -z "${{ inputs.vault_name }}" ]; then
+              echo "Renew action requires vault_name input"
+              exit 1
+            fi
+
+            CMD="python main.py --use-staging --vault-name \"${{ inputs.vault_name }}\" --certificate-name \"${{ inputs.cert_name }}\" --verbose"
+
+            if [ "${{ inputs.sync_duplicates }}" = "true" ]; then
+              CMD="$CMD --sync-duplicates"
+            fi
           fi
-          if [ -n "${{ inputs.rsa_key_size }}" ]; then
-            CMD="$CMD --rsa-key-size ${{ inputs.rsa_key_size }}"
-          fi
-          if [ -n "${{ inputs.elliptic_curve }}" ]; then
-            CMD="$CMD --elliptic-curve ${{ inputs.elliptic_curve }}"
-          fi
-          if [ -n "${{ inputs.dns_validation_timeout }}" ]; then
-            CMD="$CMD --dns-validation-timeout ${{ inputs.dns_validation_timeout }}"
+
+          # Add create-only key generation options if specified
+          if [ "${{ inputs.action }}" = "create" ]; then
+            if [ -n "${{ inputs.key_type }}" ]; then
+              CMD="$CMD --key-type ${{ inputs.key_type }}"
+            fi
+            if [ -n "${{ inputs.rsa_key_size }}" ]; then
+              CMD="$CMD --rsa-key-size ${{ inputs.rsa_key_size }}"
+            fi
+            if [ -n "${{ inputs.elliptic_curve }}" ]; then
+              CMD="$CMD --elliptic-curve ${{ inputs.elliptic_curve }}"
+            fi
+            if [ -n "${{ inputs.dns_validation_timeout }}" ]; then
+              CMD="$CMD --dns-validation-timeout ${{ inputs.dns_validation_timeout }}"
+            fi
           fi
 
           # Execute command

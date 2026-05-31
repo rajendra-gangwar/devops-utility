@@ -411,6 +411,14 @@ Examples:
         default=None,
         help="Directory to save PFX certificates for GitHub artifacts (e.g., ./artifacts)",
     )
+    parser.add_argument(
+        "--sync-duplicates",
+        action="store_true",
+        help=(
+            "Manual mode: when renewing a certificate, also update all certificates "
+            "with the same SANs across configured vaults"
+        ),
+    )
 
     # Key type configuration (overrides config.yaml)
     parser.add_argument(
@@ -467,6 +475,14 @@ Examples:
             parser.error("Either --auto or --vault-name is required for renewal mode")
         if args.vault_name and not args.certificate_name:
             parser.error("Manual mode requires --certificate-name")
+
+    if args.sync_duplicates:
+        if args.task == "create":
+            parser.error("--sync-duplicates is only supported for manual renewal mode")
+        if args.auto:
+            parser.error("--sync-duplicates cannot be used with --auto")
+        if not args.vault_name:
+            parser.error("--sync-duplicates requires manual mode (--vault-name and --certificate-name)")
 
     return args
 
@@ -1399,6 +1415,75 @@ def process_single_certificate(
         )
 
 
+def process_single_certificate_with_duplicate_sync(
+    vault_name: str,
+    certificate_name: str,
+    config: Config,
+    dry_run: bool = False,
+    pfx_password: Optional[str] = None,
+    artifact_dir: Optional[str] = None,
+    notification_manager: Optional[NotificationManager] = None,
+    use_staging: bool = False,
+    dns_validation_timeout: Optional[int] = None,
+) -> List[RenewalResult]:
+    """
+    Process a single certificate in manual mode and sync renewal to duplicate SAN certs.
+
+    This uses the same SAN-group logic as auto mode:
+    - Build global inventory across configured vaults
+    - Find the SAN group for the manually selected certificate
+    - Renew once and upload to all certificates in that SAN group
+
+    If the certificate is not discoverable in inventory (for example non-Let's Encrypt),
+    it falls back to single-certificate processing behavior.
+    """
+    logger = get_logger()
+
+    logger.info(f"\nManual renewal with duplicate sync for: {vault_name}/{certificate_name}")
+
+    inventory = build_certificate_inventory(
+        config=config,
+        threshold_days=config.settings.expiration_threshold_days,
+    )
+
+    target_group: Optional[List[CertificateRecord]] = None
+    for group in inventory.values():
+        if any(c.vault_name == vault_name and c.cert_name == certificate_name for c in group):
+            target_group = group
+            break
+
+    if target_group is None:
+        logger.warning(
+            "Selected certificate was not found in duplicate inventory. "
+            "Falling back to single-certificate manual processing."
+        )
+        return [
+            process_single_certificate(
+                vault_name=vault_name,
+                certificate_name=certificate_name,
+                config=config,
+                dry_run=dry_run,
+                pfx_password=pfx_password,
+                notification_manager=notification_manager,
+                use_staging=use_staging,
+                dns_validation_timeout=dns_validation_timeout,
+            )
+        ]
+
+    logger.info(f"Found duplicate SAN group with {len(target_group)} certificate(s)")
+
+    return process_certificate_group(
+        group=target_group,
+        config=config,
+        dry_run=dry_run,
+        pfx_password=pfx_password,
+        artifact_dir=artifact_dir,
+        notification_manager=notification_manager,
+        use_staging=use_staging,
+        dns_validation_timeout=dns_validation_timeout,
+    )
+
+
 def create_certificate(
     domains: List[str],
     cert_name: str,
@@ -1748,7 +1833,7 @@ def main() -> int:
     elif args.auto:
         task_type = "renew-auto"
     else:
-        task_type = "renew-single"
+        task_type = "renew-single-sync" if args.sync_duplicates else "renew-single"
 
     # Initialize execution summary
     summary = ExecutionSummary(
@@ -1927,42 +2012,85 @@ def main() -> int:
             )
 
         else:
-            # Manual mode - process single certificate
-            result = process_single_certificate(
-                vault_name=args.vault_name,
-                certificate_name=args.certificate_name,
-                config=config,
-                dry_run=args.dry_run,
-                pfx_password=pfx_password,
-                notification_manager=notification_manager,
-                use_staging=args.use_staging,
-                dns_validation_timeout=args.dns_validation_timeout,
-            )
+            # Manual mode - process single certificate or duplicate SAN group
+            if args.sync_duplicates:
+                logger.info("Duplicate sync enabled for manual renewal")
+                results = process_single_certificate_with_duplicate_sync(
+                    vault_name=args.vault_name,
+                    certificate_name=args.certificate_name,
+                    config=config,
+                    dry_run=args.dry_run,
+                    pfx_password=pfx_password,
+                    artifact_dir=args.artifact_dir,
+                    notification_manager=notification_manager,
+                    use_staging=args.use_staging,
+                    dns_validation_timeout=args.dns_validation_timeout,
+                )
 
-            # Find vault URL from config
-            vault_url = ""
-            for vc in config.vaults:
-                if vc.name == args.vault_name:
-                    vault_url = vc.url
-                    break
+                vault_summaries: Dict[str, VaultSummary] = {}
+                for result in results:
+                    result_vault_name = result.vault_name
+                    if result_vault_name not in vault_summaries:
+                        vault_url = ""
+                        for vc in config.vaults:
+                            if vc.name == result_vault_name:
+                                vault_url = vc.url
+                                break
+                        vault_summaries[result_vault_name] = VaultSummary(
+                            name=result_vault_name,
+                            url=vault_url,
+                            certificates_discovered=1,
+                            certificates_selected=1,
+                        )
 
-            # Create vault summary for single cert mode
-            vault_summary = VaultSummary(
-                name=args.vault_name,
-                url=vault_url,
-                certificates_discovered=1,
-                certificates_selected=1,
-            )
-            vault_summary.results.append(result)
+                    vs = vault_summaries[result_vault_name]
+                    vs.results.append(result)
+                    if result.status == RenewalStatus.RENEWED:
+                        vs.renewed += 1
+                    elif result.status == RenewalStatus.SKIPPED:
+                        vs.skipped += 1
+                    elif result.status == RenewalStatus.FAILED:
+                        vs.failed += 1
 
-            if result.status == RenewalStatus.RENEWED:
-                vault_summary.renewed = 1
-            elif result.status == RenewalStatus.SKIPPED:
-                vault_summary.skipped = 1
-            elif result.status == RenewalStatus.FAILED:
-                vault_summary.failed = 1
+                for vs in vault_summaries.values():
+                    summary.add_vault_summary(vs)
 
-            summary.add_vault_summary(vault_summary)
+            else:
+                result = process_single_certificate(
+                    vault_name=args.vault_name,
+                    certificate_name=args.certificate_name,
+                    config=config,
+                    dry_run=args.dry_run,
+                    pfx_password=pfx_password,
+                    notification_manager=notification_manager,
+                    use_staging=args.use_staging,
+                    dns_validation_timeout=args.dns_validation_timeout,
+                )
+
+                # Find vault URL from config
+                vault_url = ""
+                for vc in config.vaults:
+                    if vc.name == args.vault_name:
+                        vault_url = vc.url
+                        break
+
+                # Create vault summary for single cert mode
+                vault_summary = VaultSummary(
+                    name=args.vault_name,
+                    url=vault_url,
+                    certificates_discovered=1,
+                    certificates_selected=1,
+                )
+                vault_summary.results.append(result)
+
+                if result.status == RenewalStatus.RENEWED:
+                    vault_summary.renewed = 1
+                elif result.status == RenewalStatus.SKIPPED:
+                    vault_summary.skipped = 1
+                elif result.status == RenewalStatus.FAILED:
+                    vault_summary.failed = 1
+
+                summary.add_vault_summary(vault_summary)
 
     except ConfigurationError as e:
         error_msg = f"Configuration error: {e}"

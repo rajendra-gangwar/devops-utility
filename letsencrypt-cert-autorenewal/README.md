@@ -446,7 +446,27 @@ Renew a specific certificate:
 python main.py \
     --vault-name prod-keyvault \
     --certificate-name my-cert
+
+# Manual renewal + sync to duplicate SAN certs across vaults
+python main.py \
+  --vault-name prod-keyvault \
+  --certificate-name my-cert \
+  --sync-duplicates
+
+# Dry run with duplicate sync (shows all vault/cert targets)
+python main.py \
+  --vault-name prod-keyvault \
+  --certificate-name my-cert \
+  --sync-duplicates \
+  --dry-run
 ```
+
+**Manual duplicate sync behavior (`--sync-duplicates`):**
+- Scans all configured vaults and finds certificates with the same SAN set
+- Renews once and uploads to all matching certificates (same as auto mode)
+- Sends per-vault notifications for propagated updates
+- Continues if one vault update fails, and returns failed exit code at the end
+- If the selected certificate is not discoverable in duplicate inventory, falls back to single-certificate manual processing
 
 ### Create Mode
 
@@ -483,6 +503,7 @@ python main.py --task create \
 | `--auto` | Automatic mode: scan all vaults |
 | `--vault-name` | Manual renewal mode: vault name |
 | `--certificate-name, --cert-name` | Certificate name (for create or manual renew) |
+| `--sync-duplicates` | Manual renewal mode: propagate renewal to all certificates with identical SANs across configured vaults |
 | `--san` | Create mode: comma-separated SANs |
 | `--vault-url` | Create mode: Key Vault URL |
 | `--subscription` | Create mode: Azure subscription ID |
@@ -562,7 +583,7 @@ The script applies the following filters when processing certificates:
 
 ## Duplicate Detection & Smart Renewal
 
-When running in automatic mode (`--auto`), the script performs intelligent certificate management:
+When running in automatic mode (`--auto`) or manual mode with `--sync-duplicates`, the script performs intelligent certificate management:
 
 ### How It Works
 
