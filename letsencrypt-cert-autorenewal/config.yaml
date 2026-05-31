@@ -7,7 +7,7 @@
 # Global settings
 settings:
   # Days before expiration to trigger renewal (default: 10)
-  expiration_threshold_days: 90
+  expiration_threshold_days: 10
 
   # Email address for Let's Encrypt registration/notifications (optional)
   # If empty or not provided, registers without email (--register-unsafely-without-email)
@@ -53,12 +53,6 @@ dns_providers:
       #   role_arn: "arn:aws:iam::123456789012:role/CertbotRoute53Role"
       #   # region: "eu-west-1"  # Optional - defaults to eu-west-1 (can override via --aws-region or AWS_DEFAULT_REGION)
 
-      "987654321098":
-        hosted_zones:
-          - "dev.docscience.ai"
-        role_arn: "arn:aws:iam::926630426161:role/CertbotRoute53Role"
-        # region: "eu-west-1"  # Optional - defaults to eu-west-1
-
   # Azure DNS configuration
   # Authentication: Uses DefaultAzureCredential (env vars or managed identity)
   # Each zone specifies its own resource group
@@ -81,13 +75,11 @@ dns_providers:
 #
 vaults:
   # Production Key Vault - explicit whitelist mode
-  - name: "certificate-kv001"
-    url: "https://certificate-kv001.vault.azure.net/"
+  - name: "certificate-kv002"
+    url: "https://certificate-kv002.vault.azure.net/"
     include_certificates: []
     # Certificates to skip (e.g., manually managed, imported, non-LE)
     ignore_certificates:
-      - "pulse-nexyom"
-      - "docscience-pro-crt"
       - "dev-app"
       - "demo-dev-ds"
       - "demo-cert"
